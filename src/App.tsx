@@ -19,14 +19,14 @@ import { Input } from "./components/ui/input";
 import { Card, CardContent } from "./components/ui/card";
 
 const QUOTES = [
-  { text: "学而不思则罔，思而不学则殆。", color: { light: "text-blue-600", dark: "text-blue-400" } },
-  { text: "Knowledge is power.", color: { light: "text-amber-600", dark: "text-amber-400" } },
-  { text: "吾生也有涯，而知也无涯。", color: { light: "text-emerald-600", dark: "text-emerald-400" } },
-  { text: "The only true wisdom is in knowing you know nothing.", color: { light: "text-purple-600", dark: "text-purple-400" } },
-  { text: "路漫漫其修远兮，吾将上下而求索。", color: { light: "text-rose-600", dark: "text-rose-400" } },
-  { text: "Stay hungry, stay foolish.", color: { light: "text-indigo-600", dark: "text-indigo-400" } },
-  { text: "知之者不如好之者，好之者不如乐之者。", color: { light: "text-cyan-600", dark: "text-cyan-400" } },
-  { text: "I think, therefore I am.", color: { light: "text-fuchsia-600", dark: "text-fuchsia-400" } }
+  "学而不思则罔，思而不学则殆。",
+  "Knowledge is power.",
+  "吾生也有涯，而知也无涯。",
+  "The only true wisdom is in knowing you know nothing.",
+  "路漫漫其修远兮，吾将上下而求索。",
+  "Stay hungry, stay foolish.",
+  "知之者不如好之者，好之者不如乐之者。",
+  "I think, therefore I am."
 ];
 
 // Types
@@ -423,7 +423,7 @@ function App() {
                       initial={{ opacity: 0, y: -10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -10 }}
-                      className="absolute top-full left-0 right-0 mt-2 p-2 bg-background/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                      className="absolute top-full left-0 right-0 mt-2 p-2 bg-muted/50 backdrop-blur-md border border-white/10 rounded-2xl shadow-sm overflow-hidden z-50"
                     >
                       {suggestions.map((s, i) => (
                         <div
@@ -523,12 +523,12 @@ function App() {
                       transition={{ duration: 0.8, ease: "easeInOut" }}
                       className={cn(
                         "font-bold text-center py-2 transition-colors duration-500 whitespace-nowrap overflow-hidden text-ellipsis max-w-full block",
-                        QUOTES[currentQuoteIndex].text.length > 40 ? "text-xl md:text-3xl" : 
-                        QUOTES[currentQuoteIndex].text.length > 20 ? "text-2xl md:text-4xl" : "text-3xl md:text-5xl",
-                        theme === 'light' ? QUOTES[currentQuoteIndex].color.light : QUOTES[currentQuoteIndex].color.dark
+                        QUOTES[currentQuoteIndex].length > 40 ? "text-xl md:text-3xl" : 
+                        QUOTES[currentQuoteIndex].length > 20 ? "text-2xl md:text-4xl" : "text-3xl md:text-5xl",
+                        "text-foreground"
                       )}
                     >
-                      {QUOTES[currentQuoteIndex].text}
+                      {QUOTES[currentQuoteIndex]}
                     </motion.h1>
                   </AnimatePresence>
                 </motion.div>
@@ -550,7 +550,7 @@ function App() {
                         onChange={handleInput}
                         onKeyDown={handleKeyDown}
                         placeholder="Search anything or enter URL..."
-                        className="h-14 pl-12 pr-4 rounded-2xl text-lg shadow-lg border-white/10 bg-background/80 hover:bg-background/90 focus:bg-background transition-all relative z-10"
+                        className="h-14 pl-12 pr-4 rounded-2xl text-lg shadow-lg border-white/10 bg-background/80 hover:bg-background/90 focus:bg-background transition-all relative z-10 focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none"
                       />
                       <div className="absolute right-2 z-20">
                         <Button 
@@ -572,7 +572,7 @@ function App() {
                           initial={{ opacity: 0, y: -10 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -10 }}
-                          className="absolute top-full left-0 right-0 mt-2 p-2 bg-background/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                          className="absolute top-full left-0 right-0 mt-2 p-2 bg-muted/50 backdrop-blur-md border border-white/10 rounded-2xl shadow-sm overflow-hidden z-50"
                         >
                           {suggestions.map((s, i) => (
                             <div

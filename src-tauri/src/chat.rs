@@ -429,22 +429,39 @@ pub async fn send_message(
         "role": "user",
         "content": message
     }));
+
+    let formatting_instruction = r#"
+
+【输出格式要求】
+- 只输出 Markdown，不要输出 HTML
+- 第一行用一级标题 `#` 给出最简洁的结论
+- 后续用二级标题 `##` 分段：背景/分析/步骤/结论/来源（按需）
+- 列表使用 `-`，必要时用表格
+- 链接用 `[标题](URL)`，不要裸露长链接
+- 引用信息时在末尾单独列出 `## 信息来源`（只列你实际用到的）
+"#;
     
     // 如果启用了联网搜索且有搜索结果，则更新系统提示以指导AI如何使用搜索结果
     if !disable_web_search && !search_results_context.is_empty() {
         // 构造指导AI使用搜索结果的系统指令
         let system_instruction = format!(
-            "\n\n你是一个搜索引擎，可以访问实时的网络搜索结果。在回答用户问题时，请遵循以下原则：\n\
-             1. 仔细阅读下面提供的网络搜索结果\n\
-             2. 如果搜索结果与用户问题相关，请优先使用搜索结果中的信息回答\n\
-             3. 如果搜索结果与用户问题无关，请忽略搜索结果，使用你的常识回答\n\
-             4. 如果使用了搜索结果，请在最后标注来源\n\
-             5. 保持回答的准确性和客观性\n\
-            【重要】如果用户明确希望打开某个特定网站（例如搜索“微信文件传输助手”、“某某的官网”等，这一类指向具体的个体的搜索内容），请直接在回复的开头（第一行）输出该网站的URL，格式为：COMMAND_OPEN_URL: https://example.com。如果用户只是为了查询、了解信息则是不需要打开特定网站(比如单纯搜索某个名称，而不是指向具体的个体：例如“微信文件传输助手”就是一个指向具体的个体，需要打开，而“小米”是一个有多种含义的词，可能指代多个不同的个体所以不需要打开)，请不要输出此格式。\n\n\
-             相关的网络搜索结果如下：\n\
-             {}\n\
-             请根据以上搜索结果和你的知识回答（这是最重要的，因为搜索结果可能是极度片面的，比如：“小米”是一家科技公司，但是也是一种食品，所以给用户的回复需要是全面的）用户问题。最终输出的内容应该是应该Markdown格式的详细报告。输出格式：尽可能完整且简洁的回答用户提问，后面再用简洁的语言尽可能详细说明，后面不需要总结（因为前面已经总结过了），但是需要注明信息来源",
-            search_results_context
+            r#"
+{}
+
+你可以访问下面提供的网络搜索结果。在回答用户问题时请遵循：
+- 优先使用搜索结果中与问题直接相关的信息
+- 如果搜索结果片面或冲突，要补充常识并指出不确定点
+- 如果使用了搜索结果，必须在 `## 信息来源` 中列出对应链接
+
+【重要：自动打开网站】
+- 当用户明确要打开某个具体网站/服务/官网时，在回复第一行输出：
+  COMMAND_OPEN_URL: https://example.com
+- 否则不要输出该格式
+
+## 可用搜索结果（原始材料）
+{}
+"#,
+            formatting_instruction, search_results_context
         );
         
         // 更新系统消息或添加新的系统消息
@@ -464,6 +481,24 @@ pub async fn send_message(
             messages.insert(0, serde_json::json!({
                 "role": "system",
                 "content": system_instruction
+            }));
+        }
+    } else {
+        let mut found_system_msg = false;
+        for msg in messages.iter_mut() {
+            if msg["role"] == "system" {
+                if let Some(content) = msg["content"].as_str() {
+                    msg["content"] = serde_json::Value::String(format!("{}{}", content, formatting_instruction));
+                }
+                found_system_msg = true;
+                break;
+            }
+        }
+
+        if !found_system_msg {
+            messages.insert(0, serde_json::json!({
+                "role": "system",
+                "content": formatting_instruction
             }));
         }
     }
