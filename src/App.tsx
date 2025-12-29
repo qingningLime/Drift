@@ -1,8 +1,25 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { AnimatePresence, motion } from "framer-motion";
+import { 
+  Search, 
+  Settings, 
+  Sparkles, 
+  ArrowRight, 
+  Compass, 
+  ExternalLink,
+  Library,
+  AlignLeft,
+  Sun,
+  Moon
+} from "lucide-react";
 import { marked } from "marked";
-import "./App.css";
+import { cn } from "./lib/utils";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import { Card, CardContent } from "./components/ui/card";
 
+// Types
 interface ChatMessage {
   id: string;
   role: string;
@@ -32,6 +49,7 @@ interface ChatConfig {
 }
 
 function App() {
+  // State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [messageInput, setMessageInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -47,33 +65,25 @@ function App() {
     disableWebSearch: false,
   });
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
-  const [scrolled, setScrolled] = useState(false);
-  
-  const suggestionsRef = useRef<HTMLDivElement>(null);
-  const chatContainerRef = useRef<HTMLDivElement>(null);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
 
-  // Load config on app start
+  // Load config
   useEffect(() => {
     loadConfig();
+    
+    // Check system preference
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+      setTheme("light");
+    }
   }, []);
 
-  // Handle click outside of suggestions
+  // Apply theme
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        suggestionsRef.current &&
-        !suggestionsRef.current.contains(event.target as Node)
-      ) {
-        setSuggestions([]);
-        setActiveSuggestionIndex(-1);
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, []);
+    const root = window.document.documentElement;
+    root.classList.remove("light", "dark");
+    root.classList.add(theme);
+  }, [theme]);
 
   const loadConfig = async () => {
     try {
@@ -82,28 +92,26 @@ function App() {
         ...loadedConfig,
         disableWebSearch: loadedConfig.disableWebSearch || false
       });
-      console.log("Config loaded:", loadedConfig);
     } catch (error) {
       console.error("Failed to load config:", error);
     }
   };
 
   const handleInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const query = e.target.value.trim();
+    const query = e.target.value;
     setMessageInput(query);
 
-    if (query.length === 0) {
+    if (query.trim().length === 0) {
       setSuggestions([]);
       setActiveSuggestionIndex(-1);
       return;
     }
 
     try {
-      const suggestions = await invoke("get_baidu_suggestions", { query }) as string[];
-      setSuggestions(suggestions);
-      setActiveSuggestionIndex(-1);
+      const suggestions = await invoke("get_baidu_suggestions", { query: query.trim() }) as string[];
+      setSuggestions(suggestions.slice(0, 6)); // Limit to 6 suggestions
     } catch (error) {
-      console.error("获取搜索建议失败:", error);
+      console.error("Failed to get suggestions:", error);
       setSuggestions([]);
     }
   };
@@ -114,71 +122,54 @@ function App() {
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setActiveSuggestionIndex(prev => 
-          prev < suggestions.length - 1 ? prev + 1 : 0
-        );
+        setActiveSuggestionIndex(prev => prev < suggestions.length - 1 ? prev + 1 : 0);
         break;
       case "ArrowUp":
         e.preventDefault();
-        setActiveSuggestionIndex(prev => 
-          prev > 0 ? prev - 1 : suggestions.length - 1
-        );
+        setActiveSuggestionIndex(prev => prev > 0 ? prev - 1 : suggestions.length - 1);
         break;
       case "Enter":
         if (activeSuggestionIndex >= 0) {
           e.preventDefault();
-          setMessageInput(suggestions[activeSuggestionIndex]);
+          const selected = suggestions[activeSuggestionIndex];
+          setMessageInput(selected);
           setSuggestions([]);
-          setActiveSuggestionIndex(-1);
         }
         break;
       case "Escape":
         setSuggestions([]);
-        setActiveSuggestionIndex(-1);
         break;
     }
-  };
-
-  const selectSuggestion = (suggestion: string) => {
-    setMessageInput(suggestion);
-    setSuggestions([]);
-    setActiveSuggestionIndex(-1);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!messageInput.trim() || isLoading) return;
 
-    // Check if input is a URL
+    setHasInteracted(true);
+    setSuggestions([]);
+
+    // Check URL
     if (isUrl(messageInput.trim())) {
       try {
         await invoke("create_webview", { url: messageInput.trim() });
-        setChatMessages([
+        setChatMessages(prev => [
+          ...prev,
           {
             id: Date.now().toString(),
             role: "assistant",
-            content: `已在新窗口中打开网页: ${messageInput.trim()}`,
+            content: `Opening ${messageInput.trim()}...`,
             timestamp: Date.now(),
           }
         ]);
-        setSearchResults([]);
-        setScrolled(true);
         setMessageInput("");
-        setSuggestions([]);
-        return;
       } catch (error) {
         console.error("Failed to open URL:", error);
       }
+      return;
     }
 
-    // Set scrolled to true to move search area to top
-    setScrolled(true);
-
-    // Clear previous results
-    setChatMessages([]);
-    setSearchResults([]);
-
-    // Add user message
+    // Chat Logic
     const userMessage: ChatMessage = {
       id: Date.now().toString(),
       role: "user",
@@ -186,13 +177,13 @@ function App() {
       timestamp: Date.now(),
     };
 
-    setChatMessages([userMessage]);
+    setChatMessages([userMessage]); // Reset chat for new search context
+    setSearchResults([]);
     setIsLoading(true);
 
     try {
       const response = await invoke("send_message", { message: messageInput }) as FullResponse;
       
-      // Add assistant message
       const assistantMessage: ChatMessage = {
         id: Date.now().toString(),
         role: "assistant",
@@ -200,245 +191,322 @@ function App() {
         timestamp: Date.now(),
       };
 
-      setChatMessages([assistantMessage]);
+      setChatMessages(prev => [...prev, assistantMessage]);
       setSearchResults(response.search_results);
     } catch (error) {
       console.error("Failed to send message:", error);
-      const errorMessage: ChatMessage = {
+      setChatMessages(prev => [...prev, {
         id: Date.now().toString(),
         role: "assistant",
-        content: `Sorry, I encountered an error: ${error}`,
+        content: `Error: ${error}`,
         timestamp: Date.now(),
-      };
-      setChatMessages([errorMessage]);
+      }]);
     } finally {
       setIsLoading(false);
-      setSuggestions([]);
+      setMessageInput(""); 
     }
   };
 
   const isUrl = (input: string): boolean => {
     try {
-      // Check if input starts with protocol
       if (input.startsWith("http://") || input.startsWith("https://")) {
         const url = new URL(input);
         return url.protocol === "http:" || url.protocol === "https:";
-      } else {
-        // Check if input looks like a domain without protocol
-        if (input.includes('.') && !input.includes(' ') && !input.includes('/')) {
-          const url = new URL(`https://${input}`);
-          return url.hostname.includes('.');
-        }
-        return false;
       }
+      if (input.includes('.') && !input.includes(' ') && !input.includes('/')) {
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }
   };
 
-  const handleSettingsSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetChat = () => {
+    setHasInteracted(false);
+    setChatMessages([]);
+    setSearchResults([]);
+    setMessageInput("");
+  };
+
+  const getHostname = (url: string) => {
     try {
-      await invoke("save_config", { config });
-      console.log("Settings saved");
-      setShowSettings(false);
-    } catch (error) {
-      console.error("Failed to save settings:", error);
+      return new URL(url).hostname;
+    } catch {
+      return "Unknown Source";
     }
   };
 
-  const handleOpenSearchResult = async (url: string) => {
-    try {
-      await invoke("create_webview", { url });
-    } catch (error) {
-      console.error("Failed to open search result:", error);
-    }
-  };
+  // Get current content
+  const userQuery = chatMessages.find(m => m.role === "user")?.content || "";
+  const aiResponse = chatMessages.find(m => m.role === "assistant")?.content || "";
 
   return (
-    <div className="app-container">
-      {/* Top Navigation */}
-      <div className="top-nav">
-        <div className="nav-brand">Drift - AI Smart Browser</div>
-        <div className="nav-actions">
-          <button 
-            className="nav-button" 
-            onClick={() => setShowSettings(true)}
-          >
-            Settings
-          </button>
-        </div>
+    <div className="min-h-screen w-full bg-background text-foreground overflow-hidden flex flex-col font-sans selection:bg-primary/20">
+      {/* Background Ambience */}
+      <div className="fixed inset-0 z-0 pointer-events-none">
+        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-primary/5 blur-[120px]" />
+        <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-blue-500/5 blur-[120px]" />
       </div>
+
+      {/* Header */}
+      <header className="fixed top-0 w-full z-50 px-6 py-4 flex justify-between items-center backdrop-blur-md bg-background/50 border-b border-white/5">
+        <div 
+          className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity"
+          onClick={resetChat}
+        >
+          <div className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center text-primary-foreground">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <span className="font-semibold text-lg tracking-tight">Drift</span>
+        </div>
+        
+        <div className="flex items-center gap-2">
+          {/* Theme Toggle */}
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            onClick={() => setTheme(prev => prev === "dark" ? "light" : "dark")}
+            className="rounded-full hover:bg-primary/10"
+          >
+            <AnimatePresence mode="wait">
+              {theme === "dark" ? (
+                <motion.div
+                  key="moon"
+                  initial={{ opacity: 0, rotate: -90 }}
+                  animate={{ opacity: 1, rotate: 0 }}
+                  exit={{ opacity: 0, rotate: 90 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <Moon className="w-5 h-5" />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="sun"
+                  initial={{ opacity: 0, rotate: 90 }}
+                  animate={{ opacity: 1, rotate: 0 }}
+                  exit={{ opacity: 0, rotate: -90 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <Sun className="w-5 h-5" />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </Button>
+
+          <Button 
+            variant="ghost" 
+            size="icon" 
+            onClick={() => setShowSettings(true)}
+            className="rounded-full hover:bg-primary/10"
+          >
+            <Settings className="w-5 h-5" />
+          </Button>
+        </div>
+      </header>
 
       {/* Main Content */}
-      <div className="main-content">
-        {/* Search Area */}
-        <div className={`search-area ${scrolled ? 'scrolled' : ''}`}>
-          <div className="search-container">
-            <form className="search-form" onSubmit={handleSubmit}>
-              <input
-                type="text"
-                value={messageInput}
-                onChange={handleInput}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask me anything or enter a URL..."
-                autoFocus
-              />
-              <button type="submit" className="search-button" disabled={isLoading}>
-                {isLoading ? "Searching..." : "Search"}
-              </button>
-            </form>
-            
-            {/* Suggestions Container */}
-            {suggestions.length > 0 && (
-              <div className="suggestions-container active" ref={suggestionsRef}>
-                {suggestions.map((suggestion, index) => (
-                  <div
-                    key={index}
-                    className={`suggestion-item ${index === activeSuggestionIndex ? 'active' : ''}`}
-                    onClick={() => selectSuggestion(suggestion)}
-                  >
-                    {suggestion}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+      <main className="relative z-10 flex-1 flex flex-col w-full max-w-5xl mx-auto px-4 pt-24 pb-10">
+        
+        {/* Hero Search Section - Only show when NOT interacted */}
+        <AnimatePresence>
+          {!hasInteracted && (
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95, y: -20 }}
+              transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
+              className="flex flex-col items-center justify-center w-full min-h-[60vh]"
+            >
+              <div className="w-full max-w-2xl flex flex-col items-center gap-6">
+                <motion.h1 
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                  className="text-4xl md:text-5xl font-bold text-center bg-clip-text text-transparent bg-gradient-to-b from-foreground to-foreground/60"
+                >
+                  Where to next?
+                </motion.h1>
 
-        {/* Results Area */}
-        <div className="results-area" ref={chatContainerRef}>
-          <div className="chat-container">
-            <div className="chat-messages">
-              {/* Only show assistant messages, not user messages */}
-              {chatMessages
-                .filter(msg => msg.role === "assistant")
-                .map((msg) => (
-                <div key={msg.id} className={`message message-${msg.role}`}>
-                  <div className="message-avatar">A</div>
-                  <div 
-                    className="message-content" 
-                    dangerouslySetInnerHTML={{ __html: marked.parse(msg.content) as string }} 
-                  />
+                <div className="relative w-full group">
+                  <div className="absolute inset-0 bg-gradient-to-r from-primary/20 to-blue-500/20 rounded-2xl blur-xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                  <form onSubmit={handleSubmit} className="relative">
+                    <div className="relative flex items-center">
+                      <Search className="absolute left-4 w-5 h-5 text-muted-foreground" />
+                      <Input 
+                        value={messageInput}
+                        onChange={handleInput}
+                        onKeyDown={handleKeyDown}
+                        placeholder="Search anything or enter URL..."
+                        className="h-14 pl-12 pr-4 rounded-2xl text-lg shadow-lg border-white/10 bg-background/80 hover:bg-background/90 focus:bg-background transition-all"
+                      />
+                      <div className="absolute right-2">
+                        <Button 
+                          size="sm" 
+                          className={cn(
+                            "rounded-xl transition-all duration-300",
+                            messageInput.trim() ? "opacity-100 translate-x-0" : "opacity-0 translate-x-4 pointer-events-none"
+                          )}
+                        >
+                          <ArrowRight className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Suggestions Dropdown */}
+                    <AnimatePresence>
+                      {suggestions.length > 0 && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -10 }}
+                          className="absolute top-full left-0 right-0 mt-2 p-2 bg-card/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                        >
+                          {suggestions.map((s, i) => (
+                            <div
+                              key={i}
+                              onClick={() => {
+                                setMessageInput(s);
+                                setSuggestions([]);
+                              }}
+                              className={cn(
+                                "px-4 py-3 rounded-xl cursor-pointer transition-colors flex items-center gap-3",
+                                i === activeSuggestionIndex ? "bg-primary/10" : "hover:bg-muted/50"
+                              )}
+                            >
+                              <Search className="w-4 h-4 text-muted-foreground" />
+                              <span>{s}</span>
+                            </div>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </form>
                 </div>
-              ))}
-              
-              {isLoading && (
-                <div className="message message-assistant">
-                  <div className="message-avatar">A</div>
-                  <div className="message-content">Searching...</div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Result View - Only show when interacted */}
+        <AnimatePresence>
+          {hasInteracted && (
+            <motion.div 
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
+              className="w-full max-w-4xl mx-auto space-y-8 pb-20"
+            >
+              {/* 1. User Query Title */}
+              <div className="space-y-2">
+                <h1 className="text-3xl md:text-4xl font-bold text-foreground leading-tight">
+                  {userQuery}
+                </h1>
+              </div>
+
+              {/* 2. Sources Section */}
+              {searchResults.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+                    <Library className="w-4 h-4" />
+                    Sources
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {searchResults.map((result, idx) => (
+                      <Card 
+                        key={idx} 
+                        className="group hover:bg-accent/50 transition-colors cursor-pointer border-white/5 overflow-hidden h-full"
+                        onClick={() => invoke("create_webview", { url: result.url })}
+                      >
+                        <CardContent className="p-3 flex flex-col h-full justify-between gap-2">
+                          <h4 className="font-medium text-xs line-clamp-2 group-hover:text-primary transition-colors leading-snug">
+                            {result.title}
+                          </h4>
+                          <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <div className="w-4 h-4 rounded-full bg-muted flex items-center justify-center shrink-0">
+                              {/* Simple favicon fallback or icon */}
+                              <img 
+                                src={`https://www.google.com/s2/favicons?domain=${getHostname(result.url)}`} 
+                                alt="icon"
+                                className="w-3 h-3 opacity-50"
+                                onError={(e) => {
+                                  (e.target as HTMLImageElement).style.display = 'none';
+                                }}
+                              />
+                            </div>
+                            <span className="truncate">{getHostname(result.url)}</span>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
-            
-            {/* Search Results Panel */}
-            <div className="search-results-panel">
-              <h3>Related Results</h3>
-              <div className="search-results-content">
-                {searchResults.length > 0 ? (
-                  searchResults.map((result, index) => (
-                    <div key={index} className="search-result-item">
-                      <div 
-                        className="result-title" 
-                        onClick={() => handleOpenSearchResult(result.url)}
-                      >
-                        {result.title}
-                      </div>
-                      <div className="result-url">{result.url}</div>
-                      <div className="result-snippet">{result.snippet}</div>
-                    </div>
-                  ))
-                ) : (
-                  <p>No search results to display</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      {/* Settings Panel */}
-      {showSettings && (
-        <div className="settings-panel active">
-          <div className="settings-header">
-            <h2>Settings</h2>
-            <button 
-              className="close-settings-btn" 
-              onClick={() => setShowSettings(false)}
-            >
-              ×
-            </button>
-          </div>
-          <form className="settings-form" onSubmit={handleSettingsSave}>
-            <div className="form-group">
-              <label htmlFor="api-key">API Key:</label>
-              <input
-                type="password"
-                id="api-key"
-                value={config.apiKey}
-                onChange={(e) => setConfig({...config, apiKey: e.target.value})}
-                required
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="api-base">API Base URL:</label>
-              <input
-                type="text"
-                id="api-base"
-                value={config.apiBase}
-                onChange={(e) => setConfig({...config, apiBase: e.target.value})}
-                placeholder="https://api.openai.com/v1"
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="model">Model:</label>
-              <input
-                type="text"
-                id="model"
-                value={config.model}
-                onChange={(e) => setConfig({...config, model: e.target.value})}
-                placeholder="gpt-3.5-turbo"
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="temperature">Temperature:</label>
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <input
-                  type="range"
-                  id="temperature"
-                  min="0"
-                  max="1"
-                  step="0.1"
-                  value={config.temperature}
-                  onChange={(e) => setConfig({...config, temperature: parseFloat(e.target.value)})}
-                  style={{ width: '70%' }}
-                />
-                <span style={{ width: '30%', textAlign: 'right', paddingLeft: '15px' }}>
-                  {config.temperature}
-                </span>
+              {/* 3. Answer Section */}
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+                  <AlignLeft className="w-4 h-4" />
+                  Answer
+                </div>
+                
+                <Card className="border-0 bg-transparent shadow-none">
+                  <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed">
+                    {isLoading && !aiResponse ? (
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <Sparkles className="w-4 h-4 animate-pulse" />
+                        <span>Thinking...</span>
+                      </div>
+                    ) : (
+                      <div dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} />
+                    )}
+                  </CardContent>
+                </Card>
               </div>
-            </div>
-            <div className="form-group">
-              <label htmlFor="system-prompt">System Prompt:</label>
-              <textarea
-                id="system-prompt"
-                rows={3}
-                value={config.systemPrompt}
-                onChange={(e) => setConfig({...config, systemPrompt: e.target.value})}
-              />
-            </div>
-            <div className="form-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={!config.disableWebSearch}
-                  onChange={(e) => setConfig({...config, disableWebSearch: !e.target.checked})}
-                /> 
-                Enable Web Search
-              </label>
-            </div>
-            <button type="submit" id="save-settings">Save Settings</button>
-          </form>
+
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+      </main>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <Card className="w-full max-w-md bg-background border-white/10 shadow-2xl">
+            <CardContent className="p-6">
+              <div className="flex justify-between items-center mb-6">
+                <h2 className="text-xl font-semibold">Settings</h2>
+                <Button variant="ghost" size="sm" onClick={() => setShowSettings(false)}>Close</Button>
+              </div>
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">API Key</label>
+                  <Input 
+                    type="password" 
+                    value={config.apiKey} 
+                    onChange={(e) => setConfig({...config, apiKey: e.target.value})}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Model</label>
+                  <Input 
+                    value={config.model} 
+                    onChange={(e) => setConfig({...config, model: e.target.value})}
+                  />
+                </div>
+                <Button 
+                  className="w-full mt-4" 
+                  onClick={async () => {
+                    await invoke("save_config", { config });
+                    setShowSettings(false);
+                  }}
+                >
+                  Save Changes
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </div>
       )}
     </div>
