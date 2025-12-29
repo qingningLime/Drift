@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import { 
@@ -11,7 +11,8 @@ import {
   Library,
   AlignLeft,
   Sun,
-  Moon
+  Moon,
+  Edit3
 } from "lucide-react";
 import { marked } from "marked";
 import { cn } from "./lib/utils";
@@ -48,6 +49,13 @@ interface ChatConfig {
   disableWebSearch: boolean;
 }
 
+const providers = [
+  { name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-3.5-turbo" },
+  { name: "DeepSeek", base: "https://api.deepseek.com", model: "deepseek-chat" },
+  { name: "SiliconFlow", base: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
+  { name: "Custom", base: "", model: "" }
+];
+
 function App() {
   // State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -67,6 +75,8 @@ function App() {
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [hasInteracted, setHasInteracted] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [isEditingQuery, setIsEditingQuery] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // Load config
   useEffect(() => {
@@ -84,6 +94,13 @@ function App() {
     root.classList.remove("light", "dark");
     root.classList.add(theme);
   }, [theme]);
+
+  // Focus input when editing starts
+  useEffect(() => {
+    if (isEditingQuery && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [isEditingQuery]);
 
   const loadConfig = async () => {
     try {
@@ -138,6 +155,7 @@ function App() {
         break;
       case "Escape":
         setSuggestions([]);
+        if (isEditingQuery) setIsEditingQuery(false);
         break;
     }
   };
@@ -147,6 +165,7 @@ function App() {
     if (!messageInput.trim() || isLoading) return;
 
     setHasInteracted(true);
+    setIsEditingQuery(false);
     setSuggestions([]);
 
     // Check URL
@@ -162,7 +181,7 @@ function App() {
             timestamp: Date.now(),
           }
         ]);
-        setMessageInput("");
+        setMessageInput(""); // Clear input only for URL action
       } catch (error) {
         console.error("Failed to open URL:", error);
       }
@@ -192,7 +211,7 @@ function App() {
       };
 
       setChatMessages(prev => [...prev, assistantMessage]);
-      setSearchResults(response.search_results);
+      setSearchResults(response.search_results.filter(r => r.title && r.title.trim().length > 0)); // Filter empty titles
     } catch (error) {
       console.error("Failed to send message:", error);
       setChatMessages(prev => [...prev, {
@@ -203,7 +222,7 @@ function App() {
       }]);
     } finally {
       setIsLoading(false);
-      setMessageInput(""); 
+      // We keep messageInput populated now, as requested
     }
   };
 
@@ -227,6 +246,7 @@ function App() {
     setChatMessages([]);
     setSearchResults([]);
     setMessageInput("");
+    setIsEditingQuery(false);
   };
 
   const getHostname = (url: string) => {
@@ -238,7 +258,7 @@ function App() {
   };
 
   // Get current content
-  const userQuery = chatMessages.find(m => m.role === "user")?.content || "";
+  const userQuery = chatMessages.find(m => m.role === "user")?.content || messageInput;
   const aiResponse = chatMessages.find(m => m.role === "assistant")?.content || "";
 
   return (
@@ -260,6 +280,29 @@ function App() {
           </div>
           <span className="font-semibold text-lg tracking-tight">Drift</span>
         </div>
+        
+        {/* Persistent Search Bar in Header when interacted */}
+        <AnimatePresence>
+          {hasInteracted && (
+            <motion.div 
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="absolute left-1/2 -translate-x-1/2 w-full max-w-xl hidden md:block"
+            >
+               <form onSubmit={handleSubmit} className="relative group">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
+                <Input 
+                  value={messageInput}
+                  onChange={handleInput}
+                  onKeyDown={handleKeyDown}
+                  className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm"
+                  placeholder="Search..."
+                />
+              </form>
+            </motion.div>
+          )}
+        </AnimatePresence>
         
         <div className="flex items-center gap-2">
           {/* Theme Toggle */}
@@ -306,7 +349,7 @@ function App() {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 flex-1 flex flex-col w-full max-w-5xl mx-auto px-4 pt-24 pb-10">
+      <main className="relative z-10 flex-1 flex flex-col w-full max-w-7xl mx-auto px-4 pt-24 pb-10">
         
         {/* Hero Search Section - Only show when NOT interacted */}
         <AnimatePresence>
@@ -395,73 +438,106 @@ function App() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
-              className="w-full max-w-4xl mx-auto space-y-8 pb-20"
+              className="w-full h-full flex flex-col gap-6 pb-10"
             >
-              {/* 1. User Query Title */}
-              <div className="space-y-2">
-                <h1 className="text-3xl md:text-4xl font-bold text-foreground leading-tight">
-                  {userQuery}
-                </h1>
+              {/* Title Section (Mobile Search Bar logic could be added here if needed) */}
+              <div className="group relative">
+                {isEditingQuery ? (
+                   <form onSubmit={handleSubmit} className="relative max-w-3xl">
+                    <Input 
+                      ref={inputRef}
+                      value={messageInput}
+                      onChange={handleInput}
+                      onKeyDown={handleKeyDown}
+                      onBlur={() => !messageInput.trim() && setIsEditingQuery(false)}
+                      className="text-2xl md:text-3xl font-bold h-auto py-2 px-0 border-0 border-b border-primary/50 rounded-none bg-transparent focus-visible:ring-0 px-2"
+                      autoFocus
+                    />
+                  </form>
+                ) : (
+                  <h1 
+                    onClick={() => setIsEditingQuery(true)}
+                    className="text-3xl md:text-4xl font-bold text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity flex items-center gap-3 group"
+                  >
+                    {userQuery}
+                    <Edit3 className="w-5 h-5 opacity-0 group-hover:opacity-50 transition-opacity text-muted-foreground" />
+                  </h1>
+                )}
               </div>
 
-              {/* 2. Sources Section */}
-              {searchResults.length > 0 && (
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-                    <Library className="w-4 h-4" />
-                    Sources
+              <div className="flex flex-col lg:flex-row gap-8">
+                {/* LEFT COLUMN: AI Answer */}
+                <div className="flex-1 min-w-0 space-y-4">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider sticky top-20 bg-background/80 backdrop-blur-sm py-2 z-10">
+                    <AlignLeft className="w-4 h-4" />
+                    Answer
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    {searchResults.map((result, idx) => (
-                      <Card 
-                        key={idx} 
-                        className="group hover:bg-accent/50 transition-colors cursor-pointer border-white/5 overflow-hidden h-full"
-                        onClick={() => invoke("create_webview", { url: result.url })}
-                      >
-                        <CardContent className="p-3 flex flex-col h-full justify-between gap-2">
-                          <h4 className="font-medium text-xs line-clamp-2 group-hover:text-primary transition-colors leading-snug">
-                            {result.title}
-                          </h4>
-                          <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <div className="w-4 h-4 rounded-full bg-muted flex items-center justify-center shrink-0">
-                              {/* Simple favicon fallback or icon */}
-                              <img 
-                                src={`https://www.google.com/s2/favicons?domain=${getHostname(result.url)}`} 
-                                alt="icon"
-                                className="w-3 h-3 opacity-50"
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).style.display = 'none';
-                                }}
-                              />
-                            </div>
-                            <span className="truncate">{getHostname(result.url)}</span>
+                  
+                  <Card className="border-0 bg-transparent shadow-none">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed">
+                      {isLoading && !aiResponse ? (
+                        <div className="flex flex-col gap-4">
+                          <div className="flex items-center gap-2 text-muted-foreground">
+                            <Sparkles className="w-4 h-4 animate-pulse" />
+                            <span>Thinking...</span>
                           </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
+                          <div className="space-y-2">
+                             <div className="h-4 w-3/4 bg-muted animate-pulse rounded" />
+                             <div className="h-4 w-full bg-muted animate-pulse rounded" />
+                             <div className="h-4 w-5/6 bg-muted animate-pulse rounded" />
+                          </div>
+                        </div>
+                      ) : (
+                        <div dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} />
+                      )}
+                    </CardContent>
+                  </Card>
                 </div>
-              )}
 
-              {/* 3. Answer Section */}
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-                  <AlignLeft className="w-4 h-4" />
-                  Answer
-                </div>
-                
-                <Card className="border-0 bg-transparent shadow-none">
-                  <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed">
-                    {isLoading && !aiResponse ? (
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <Sparkles className="w-4 h-4 animate-pulse" />
-                        <span>Thinking...</span>
+                {/* RIGHT COLUMN: Sources */}
+                <div className="lg:w-[350px] shrink-0 space-y-4">
+                  {searchResults.length > 0 && (
+                    <>
+                      <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider sticky top-20 bg-background/80 backdrop-blur-sm py-2 z-10">
+                        <Library className="w-4 h-4" />
+                        Sources
                       </div>
-                    ) : (
-                      <div dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} />
-                    )}
-                  </CardContent>
-                </Card>
+                      <div className="flex flex-col gap-3">
+                        {searchResults.map((result, idx) => (
+                          <Card 
+                            key={idx} 
+                            className="group hover:bg-accent/50 transition-colors cursor-pointer border-white/10 overflow-hidden"
+                            onClick={() => invoke("create_webview", { url: result.url })}
+                          >
+                            <CardContent className="p-4 flex flex-col gap-2">
+                              <h4 className="font-medium text-sm line-clamp-2 group-hover:text-primary transition-colors leading-snug">
+                                {result.title}
+                              </h4>
+                              {result.snippet && (
+                                <p className="text-xs text-muted-foreground line-clamp-2">
+                                  {result.snippet}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-1">
+                                <div className="w-4 h-4 rounded-full bg-muted flex items-center justify-center shrink-0 overflow-hidden">
+                                  <img 
+                                    src={`https://www.google.com/s2/favicons?domain=${getHostname(result.url)}`} 
+                                    alt="icon"
+                                    className="w-full h-full object-cover opacity-70"
+                                    onError={(e) => {
+                                      (e.target as HTMLImageElement).style.display = 'none';
+                                    }}
+                                  />
+                                </div>
+                                <span className="truncate max-w-[200px]">{getHostname(result.url)}</span>
+                              </div>
+                            </CardContent>
+                          </Card>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
             </motion.div>
@@ -481,20 +557,56 @@ function App() {
               </div>
               <div className="space-y-4">
                 <div className="space-y-2">
+                  <label className="text-sm font-medium">Provider</label>
+                  <select 
+                    className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                    value={providers.find(p => p.base === config.apiBase && p.name !== "Custom")?.name || "Custom"}
+                    onChange={(e) => {
+                        const name = e.target.value;
+                        const provider = providers.find(p => p.name === name);
+                        if (provider && name !== "Custom") {
+                            setConfig(prev => ({
+                                ...prev,
+                                apiBase: provider.base,
+                                model: provider.model
+                            }));
+                        }
+                    }}
+                  >
+                    {providers.map(p => (
+                        <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">API Base URL</label>
+                  <Input 
+                    value={config.apiBase} 
+                    onChange={(e) => setConfig({...config, apiBase: e.target.value})}
+                    placeholder="https://api.openai.com/v1"
+                  />
+                </div>
+
+                <div className="space-y-2">
                   <label className="text-sm font-medium">API Key</label>
                   <Input 
                     type="password" 
                     value={config.apiKey} 
                     onChange={(e) => setConfig({...config, apiKey: e.target.value})}
+                    placeholder="sk-..."
                   />
                 </div>
+
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Model</label>
                   <Input 
                     value={config.model} 
                     onChange={(e) => setConfig({...config, model: e.target.value})}
+                    placeholder="gpt-3.5-turbo"
                   />
                 </div>
+
                 <Button 
                   className="w-full mt-4" 
                   onClick={async () => {
