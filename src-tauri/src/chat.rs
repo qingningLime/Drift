@@ -637,7 +637,7 @@ async fn extract_webpage_content(result: &SearchResult) -> Result<String, String
         return Err(format!("HTTP请求失败: {}", response.status()));
     }
     
-    let html = response.text().await.map_err(|e| format!("获取响应文本失败: {}", e))?;;
+    let html = response.text().await.map_err(|e| format!("获取响应文本失败: {}", e))?;
     
     // 使用scraper解析HTML
     let document = Html::parse_document(&html);
@@ -784,7 +784,7 @@ pub async fn get_baidu_suggestions(
         return Err(format!("请求失败，HTTP状态码: {}", response.status()));
     }
 
-    let text = response.text().await.map_err(|e| format!("获取响应文本失败: {}", e))?;;
+    let text = response.text().await.map_err(|e| format!("获取响应文本失败: {}", e))?;
     
     // 解析百度返回的JS格式数据: window.sug({q:"微信",p:false,s:["微信","微信公众号",...]}))
     if text.starts_with("window.") && text.ends_with(");") {

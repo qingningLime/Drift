@@ -7,13 +7,10 @@ import {
   Sparkles, 
   ArrowRight, 
   ArrowLeft,
-  Compass, 
-  ExternalLink,
   Library,
   AlignLeft,
   Sun,
   Moon,
-  Edit3
 } from "lucide-react";
 import { marked } from "marked";
 import { cn } from "./lib/utils";
@@ -81,7 +78,6 @@ function App() {
   const [hasInteracted, setHasInteracted] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [currentQuoteIndex, setCurrentQuoteIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Derived state
