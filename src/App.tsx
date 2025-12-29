@@ -6,6 +6,7 @@ import {
   Settings, 
   Sparkles, 
   ArrowRight, 
+  ArrowLeft,
   Compass, 
   ExternalLink,
   Library,
@@ -258,15 +259,29 @@ function App() {
 
       {/* Header */}
       <header className="fixed top-0 w-full z-50 px-6 py-4 flex justify-between items-center backdrop-blur-md bg-background/50 border-b border-white/5">
-        <div 
-          className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity"
-          onClick={resetChat}
-        >
-          <div className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center text-primary-foreground">
-            <Sparkles className="w-5 h-5" />
-          </div>
-          <span className="font-semibold text-lg tracking-tight">Drift</span>
-        </div>
+        <AnimatePresence mode="wait">
+          {hasInteracted ? (
+            <motion.div
+              key="back-button"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+              transition={{ duration: 0.2 }}
+            >
+              <Button 
+                variant="ghost" 
+                size="sm"
+                className="gap-2 text-muted-foreground hover:text-foreground pl-0 hover:bg-transparent"
+                onClick={resetChat}
+              >
+                <ArrowLeft className="w-5 h-5" />
+                <span className="font-medium">Back</span>
+              </Button>
+            </motion.div>
+          ) : (
+            <div key="spacer" /> 
+          )}
+        </AnimatePresence>
         
         {/* Persistent Search Bar in Header when interacted */}
         <AnimatePresence>
@@ -399,10 +414,10 @@ function App() {
                 <div className="relative w-full group">
                   {/* Breathing Background Glow */}
                   <motion.div 
-                    className="absolute inset-0 bg-gradient-to-r from-primary/30 via-blue-500/20 to-primary/30 rounded-2xl blur-xl"
-                    animate={{ opacity: [0.3, 0.6, 0.3] }}
-                    transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-                    whileHover={{ opacity: 0.8, scale: 1.02, transition: { duration: 0.3 } }}
+                    className="absolute inset-0 bg-gradient-to-r from-primary/50 via-blue-500/30 to-primary/50 rounded-2xl blur-2xl"
+                    animate={{ opacity: [0.4, 0.8, 0.4], scale: [0.98, 1.02, 0.98] }}
+                    transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+                    whileHover={{ opacity: 1, scale: 1.05, transition: { duration: 0.3 } }}
                   />
                   
                   <form onSubmit={handleSubmit} className="relative">
