@@ -49,13 +49,6 @@ interface ChatConfig {
   disableWebSearch: boolean;
 }
 
-const providers = [
-  { name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-3.5-turbo" },
-  { name: "DeepSeek", base: "https://api.deepseek.com", model: "deepseek-chat" },
-  { name: "SiliconFlow", base: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
-  { name: "Custom", base: "", model: "" }
-];
-
 function App() {
   // State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -75,7 +68,6 @@ function App() {
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [hasInteracted, setHasInteracted] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [isEditingQuery, setIsEditingQuery] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Load config
@@ -94,13 +86,6 @@ function App() {
     root.classList.remove("light", "dark");
     root.classList.add(theme);
   }, [theme]);
-
-  // Focus input when editing starts
-  useEffect(() => {
-    if (isEditingQuery && inputRef.current) {
-      inputRef.current.focus();
-    }
-  }, [isEditingQuery]);
 
   const loadConfig = async () => {
     try {
@@ -155,7 +140,6 @@ function App() {
         break;
       case "Escape":
         setSuggestions([]);
-        if (isEditingQuery) setIsEditingQuery(false);
         break;
     }
   };
@@ -165,7 +149,6 @@ function App() {
     if (!messageInput.trim() || isLoading) return;
 
     setHasInteracted(true);
-    setIsEditingQuery(false);
     setSuggestions([]);
 
     // Check URL
@@ -246,7 +229,6 @@ function App() {
     setChatMessages([]);
     setSearchResults([]);
     setMessageInput("");
-    setIsEditingQuery(false);
   };
 
   const getHostname = (url: string) => {
@@ -291,14 +273,52 @@ function App() {
               className="absolute left-1/2 -translate-x-1/2 w-full max-w-xl hidden md:block"
             >
                <form onSubmit={handleSubmit} className="relative group">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
-                <Input 
-                  value={messageInput}
-                  onChange={handleInput}
-                  onKeyDown={handleKeyDown}
-                  className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm"
-                  placeholder="Search..."
-                />
+                <div className="relative flex items-center gap-2">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
+                  <Input 
+                    value={messageInput}
+                    onChange={handleInput}
+                    onKeyDown={handleKeyDown}
+                    className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm"
+                    placeholder="Search..."
+                  />
+                  <Button 
+                    type="submit"
+                    size="sm"
+                    className="rounded-full px-4 h-10"
+                  >
+                    Search
+                  </Button>
+                </div>
+
+                {/* Header Suggestions Dropdown */}
+                <AnimatePresence>
+                  {suggestions.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      className="absolute top-full left-0 right-0 mt-2 p-2 bg-card/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                    >
+                      {suggestions.map((s, i) => (
+                        <div
+                          key={i}
+                          onClick={() => {
+                            setMessageInput(s);
+                            setSuggestions([]);
+                          }}
+                          className={cn(
+                            "px-4 py-3 rounded-xl cursor-pointer transition-colors flex items-center gap-3",
+                            i === activeSuggestionIndex ? "bg-primary/10" : "hover:bg-muted/50"
+                          )}
+                        >
+                          <Search className="w-4 h-4 text-muted-foreground" />
+                          <span>{s}</span>
+                        </div>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </form>
             </motion.div>
           )}
@@ -440,29 +460,11 @@ function App() {
               transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
               className="w-full h-full flex flex-col gap-6 pb-10"
             >
-              {/* Title Section (Mobile Search Bar logic could be added here if needed) */}
-              <div className="group relative">
-                {isEditingQuery ? (
-                   <form onSubmit={handleSubmit} className="relative max-w-3xl">
-                    <Input 
-                      ref={inputRef}
-                      value={messageInput}
-                      onChange={handleInput}
-                      onKeyDown={handleKeyDown}
-                      onBlur={() => !messageInput.trim() && setIsEditingQuery(false)}
-                      className="text-2xl md:text-3xl font-bold h-auto py-2 px-0 border-0 border-b border-primary/50 rounded-none bg-transparent focus-visible:ring-0 px-2"
-                      autoFocus
-                    />
-                  </form>
-                ) : (
-                  <h1 
-                    onClick={() => setIsEditingQuery(true)}
-                    className="text-3xl md:text-4xl font-bold text-foreground leading-tight cursor-pointer hover:opacity-80 transition-opacity flex items-center gap-3 group"
-                  >
-                    {userQuery}
-                    <Edit3 className="w-5 h-5 opacity-0 group-hover:opacity-50 transition-opacity text-muted-foreground" />
-                  </h1>
-                )}
+              {/* Title Section */}
+              <div className="flex items-center gap-3">
+                <h1 className="text-3xl md:text-4xl font-bold text-foreground leading-tight">
+                  {userQuery}
+                </h1>
               </div>
 
               <div className="flex flex-col lg:flex-row gap-8">
@@ -556,29 +558,6 @@ function App() {
                 <Button variant="ghost" size="sm" onClick={() => setShowSettings(false)}>Close</Button>
               </div>
               <div className="space-y-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Provider</label>
-                  <select 
-                    className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                    value={providers.find(p => p.base === config.apiBase && p.name !== "Custom")?.name || "Custom"}
-                    onChange={(e) => {
-                        const name = e.target.value;
-                        const provider = providers.find(p => p.name === name);
-                        if (provider && name !== "Custom") {
-                            setConfig(prev => ({
-                                ...prev,
-                                apiBase: provider.base,
-                                model: provider.model
-                            }));
-                        }
-                    }}
-                  >
-                    {providers.map(p => (
-                        <option key={p.name} value={p.name}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-
                 <div className="space-y-2">
                   <label className="text-sm font-medium">API Base URL</label>
                   <Input 
