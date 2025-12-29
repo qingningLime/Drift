@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { marked } from "marked";
 import "./App.css";
 
 interface ChatMessage {
@@ -152,8 +153,7 @@ function App() {
     if (isUrl(messageInput.trim())) {
       try {
         await invoke("create_webview", { url: messageInput.trim() });
-        setChatMessages(prev => [
-          ...prev,
+        setChatMessages([
           {
             id: Date.now().toString(),
             role: "assistant",
@@ -161,6 +161,8 @@ function App() {
             timestamp: Date.now(),
           }
         ]);
+        setSearchResults([]);
+        setScrolled(true);
         setMessageInput("");
         setSuggestions([]);
         return;
@@ -198,7 +200,7 @@ function App() {
         timestamp: Date.now(),
       };
 
-      setChatMessages([userMessage, assistantMessage]);
+      setChatMessages([assistantMessage]);
       setSearchResults(response.search_results);
     } catch (error) {
       console.error("Failed to send message:", error);
@@ -208,7 +210,7 @@ function App() {
         content: `Sorry, I encountered an error: ${error}`,
         timestamp: Date.now(),
       };
-      setChatMessages([userMessage, errorMessage]);
+      setChatMessages([errorMessage]);
     } finally {
       setIsLoading(false);
       setMessageInput("");
@@ -284,7 +286,7 @@ function App() {
                 autoFocus
               />
               <button type="submit" className="search-button" disabled={isLoading}>
-                {isLoading ? "Thinking..." : "Ask"}
+                {isLoading ? "Searching..." : "Search"}
               </button>
             </form>
             
@@ -309,14 +311,15 @@ function App() {
         <div className="results-area" ref={chatContainerRef}>
           <div className="chat-container">
             <div className="chat-messages">
-              {chatMessages.map((msg) => (
+              {/* Only show assistant messages, not user messages */}
+              {chatMessages
+                .filter(msg => msg.role === "assistant")
+                .map((msg) => (
                 <div key={msg.id} className={`message message-${msg.role}`}>
-                  <div className="message-avatar">
-                    {msg.role === "user" ? "U" : "A"}
-                  </div>
+                  <div className="message-avatar">A</div>
                   <div 
                     className="message-content" 
-                    dangerouslySetInnerHTML={{ __html: msg.content.replace(/\n/g, '<br />') }} 
+                    dangerouslySetInnerHTML={{ __html: marked.parse(msg.content) as string }} 
                   />
                 </div>
               ))}
@@ -324,14 +327,14 @@ function App() {
               {isLoading && (
                 <div className="message message-assistant">
                   <div className="message-avatar">A</div>
-                  <div className="message-content">Thinking...</div>
+                  <div className="message-content">Searching...</div>
                 </div>
               )}
             </div>
             
             {/* Search Results Panel */}
             <div className="search-results-panel">
-              <h3>Search Results</h3>
+              <h3>Related Results</h3>
               <div className="search-results-content">
                 {searchResults.length > 0 ? (
                   searchResults.map((result, index) => (
