@@ -1,14 +1,21 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+mod chat;
+use chat::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .manage(AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            chat::save_config,
+            chat::load_config,
+            chat::send_message,
+            chat::get_baidu_suggestions,
+            chat::create_webview,      // 添加新命令
+            chat::handle_new_window,   // 添加新命令
+            chat::log_user_action      // 添加新命令
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
