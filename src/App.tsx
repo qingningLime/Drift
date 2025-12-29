@@ -213,7 +213,6 @@ function App() {
       setChatMessages([errorMessage]);
     } finally {
       setIsLoading(false);
-      setMessageInput("");
       setSuggestions([]);
     }
   };
