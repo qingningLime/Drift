@@ -259,25 +259,10 @@ function App() {
     try {
       const response = await invoke("send_message", { message: messageInput }) as FullResponse;
       
-      // Check for COMMAND_OPEN_URL
-      let content = response.content;
-      const commandMatch = content.match(/^COMMAND_OPEN_URL:\s*(https?:\/\/[^\s]+)/);
-      
-      if (commandMatch) {
-        const url = commandMatch[1];
-        try {
-          await invoke("create_webview", { url });
-          // Remove the command line from content
-          content = content.replace(/^COMMAND_OPEN_URL:.*(\r\n|\r|\n)?/, '');
-        } catch (error) {
-          console.error("Failed to auto-open URL:", error);
-        }
-      }
-
       const assistantMessage: ChatMessage = {
         id: Date.now().toString(),
         role: "assistant",
-        content: content,
+        content: response.content,
         timestamp: Date.now(),
       };
 

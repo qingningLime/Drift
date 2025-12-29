@@ -503,10 +503,45 @@ pub async fn send_message(
         .as_str()
         .ok_or("Failed to extract reply content")?
         .to_string();
+
+    let mut final_content = reply_content;
+
+    // 检查并处理 COMMAND_OPEN_URL 指令
+    if final_content.starts_with("COMMAND_OPEN_URL:") {
+        if let Some(end_of_line) = final_content.find('\n') {
+            let command_line = &final_content[..end_of_line];
+            let url = command_line.trim_start_matches("COMMAND_OPEN_URL:").trim().to_string();
+            
+            // 在后台调用 create_webview 打开窗口
+            let app_handle_clone = app_handle.clone();
+            let url_clone = url.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = create_webview(app_handle_clone, url_clone).await {
+                    eprintln!("Failed to auto-open URL: {}", e);
+                }
+            });
+
+            // 移除指令行，保留剩余内容
+            final_content = final_content[end_of_line..].trim_start().to_string();
+        } else {
+            // 如果只有一行指令
+            let url = final_content.trim_start_matches("COMMAND_OPEN_URL:").trim().to_string();
+            
+            let app_handle_clone = app_handle.clone();
+            let url_clone = url.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = create_webview(app_handle_clone, url_clone).await {
+                    eprintln!("Failed to auto-open URL: {}", e);
+                }
+            });
+             
+            final_content = String::new(); 
+        }
+    }
     
     // 返回完整响应
     let full_response = FullResponse {
-        content: reply_content,
+        content: final_content,
         search_results,
         extracted_contents: search_results_context,
     };
