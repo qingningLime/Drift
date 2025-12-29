@@ -82,6 +82,33 @@ function App() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [currentQuoteIndex, setCurrentQuoteIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // Derived state
+  const userQuery = chatMessages.find(m => m.role === "user")?.content || messageInput;
+  const aiResponse = chatMessages.find(m => m.role === "assistant")?.content || "";
+
+  // Handle link clicks in markdown
+  useEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+
+    const handleLinkClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      const anchor = target.closest('a');
+      
+      if (anchor && anchor.href) {
+        e.preventDefault();
+        invoke("create_webview", { url: anchor.href });
+      }
+    };
+
+    element.addEventListener('click', handleLinkClick);
+
+    return () => {
+      element.removeEventListener('click', handleLinkClick);
+    };
+  }, [aiResponse, isLoading]);
 
   // Load config
   useEffect(() => {
@@ -289,10 +316,6 @@ function App() {
       return "Unknown Source";
     }
   };
-
-  // Get current content
-  const userQuery = chatMessages.find(m => m.role === "user")?.content || messageInput;
-  const aiResponse = chatMessages.find(m => m.role === "assistant")?.content || "";
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground overflow-hidden flex flex-col font-sans selection:bg-primary/20">
@@ -618,7 +641,10 @@ function App() {
                           </div>
                         </div>
                       ) : (
-                        <div dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} />
+                        <div 
+                          ref={contentRef}
+                          dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} 
+                        />
                       )}
                     </CardContent>
                   </Card>
