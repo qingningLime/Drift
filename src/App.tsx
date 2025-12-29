@@ -18,6 +18,8 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Card, CardContent } from "./components/ui/card";
 
+marked.setOptions({ gfm: true, breaks: true });
+
 const QUOTES = [
   "学而不思则罔，思而不学则殆。",
   "Knowledge is power.",
@@ -213,6 +215,43 @@ function App() {
     }
   };
 
+  const unwrapMarkdownCodeFence = (text: string) => {
+    const trimmed = text.trim();
+    const match = trimmed.match(/^```(?:markdown|md)?\s*[\r\n]+([\s\S]*?)\s*```$/i);
+    return match ? match[1].trim() : text;
+  };
+
+  const getOpenableUrl = (input: string): string | null => {
+    const raw = input.trim();
+    if (!raw) return null;
+    if (/\s/.test(raw)) return null;
+
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw);
+    const candidate = hasScheme ? raw : `https://${raw.replace(/^\/\//, "")}`;
+
+    try {
+      const url = new URL(candidate);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+      const hostname = url.hostname;
+      if (!hostname) return null;
+
+      const isLocalhost = hostname === "localhost";
+      const isIPv4 =
+        /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname) &&
+        hostname.split(".").every(octet => {
+          const n = Number(octet);
+          return Number.isInteger(n) && n >= 0 && n <= 255;
+        });
+      const hasDot = hostname.includes(".");
+
+      if (!isLocalhost && !isIPv4 && !hasDot) return null;
+
+      return url.href;
+    } catch {
+      return null;
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!messageInput.trim() || isLoading) return;
@@ -220,16 +259,16 @@ function App() {
     setHasInteracted(true);
     setSuggestions([]);
 
-    // Check URL
-    if (isUrl(messageInput.trim())) {
+    const openUrl = getOpenableUrl(messageInput);
+    if (openUrl) {
       try {
-        await invoke("create_webview", { url: messageInput.trim() });
+        await invoke("create_webview", { url: openUrl });
         setChatMessages(prev => [
           ...prev,
           {
             id: Date.now().toString(),
             role: "assistant",
-            content: `Opening ${messageInput.trim()}...`,
+            content: `Opening ${openUrl}...`,
             timestamp: Date.now(),
           }
         ]);
@@ -280,21 +319,6 @@ function App() {
     } finally {
       setIsLoading(false);
       // We keep messageInput populated now, as requested
-    }
-  };
-
-  const isUrl = (input: string): boolean => {
-    try {
-      if (input.startsWith("http://") || input.startsWith("https://")) {
-        const url = new URL(input);
-        return url.protocol === "http:" || url.protocol === "https:";
-      }
-      if (input.includes('.') && !input.includes(' ') && !input.includes('/')) {
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
     }
   };
 
@@ -623,7 +647,7 @@ function App() {
                   </div>
                   
                   <Card className="border-0 bg-transparent shadow-none">
-                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg">
                       {isLoading && !aiResponse ? (
                         <div className="flex flex-col gap-4">
                           <div className="flex items-center gap-2 text-muted-foreground">
@@ -639,7 +663,7 @@ function App() {
                       ) : (
                         <div 
                           ref={contentRef}
-                          dangerouslySetInnerHTML={{ __html: marked.parse(aiResponse) as string }} 
+                          dangerouslySetInnerHTML={{ __html: marked.parse(unwrapMarkdownCodeFence(aiResponse)) as string }} 
                         />
                       )}
                     </CardContent>
@@ -655,7 +679,7 @@ function App() {
                         Sources
                       </div>
                       <div className="relative">
-                        <div className="flex flex-col gap-3 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+                        <div className="flex flex-col gap-3 max-h-[600px] overflow-y-auto pr-2 pb-6 custom-scrollbar [mask-image:linear-gradient(to_bottom,black_0%,black_92%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_92%,transparent_100%)]">
                           {searchResults.map((result, idx) => (
                             <Card 
                               key={idx} 
@@ -688,7 +712,6 @@ function App() {
                             </Card>
                           ))}
                         </div>
-                        <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-background to-transparent pointer-events-none" />
                       </div>
                     </>
                   )}
