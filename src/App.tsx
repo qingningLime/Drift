@@ -21,6 +21,17 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Card, CardContent } from "./components/ui/card";
 
+const QUOTES = [
+  { text: "学而不思则罔，思而不学则殆。", color: { light: "text-blue-600", dark: "text-blue-400" } },
+  { text: "Knowledge is power.", color: { light: "text-amber-600", dark: "text-amber-400" } },
+  { text: "吾生也有涯，而知也无涯。", color: { light: "text-emerald-600", dark: "text-emerald-400" } },
+  { text: "The only true wisdom is in knowing you know nothing.", color: { light: "text-purple-600", dark: "text-purple-400" } },
+  { text: "路漫漫其修远兮，吾将上下而求索。", color: { light: "text-rose-600", dark: "text-rose-400" } },
+  { text: "Stay hungry, stay foolish.", color: { light: "text-indigo-600", dark: "text-indigo-400" } },
+  { text: "知之者不如好之者，好之者不如乐之者。", color: { light: "text-cyan-600", dark: "text-cyan-400" } },
+  { text: "I think, therefore I am.", color: { light: "text-fuchsia-600", dark: "text-fuchsia-400" } }
+];
+
 // Types
 interface ChatMessage {
   id: string;
@@ -69,16 +80,37 @@ function App() {
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [hasInteracted, setHasInteracted] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [currentQuoteIndex, setCurrentQuoteIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Load config
   useEffect(() => {
     loadConfig();
     
-    // Check system preference
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-      setTheme("light");
-    }
+    // Check system preference and add listener
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (e: MediaQueryListEvent) => {
+      setTheme(e.matches ? 'dark' : 'light');
+    };
+    
+    // Set initial based on system
+    setTheme(mediaQuery.matches ? 'dark' : 'light');
+
+    // Add listener
+    mediaQuery.addEventListener('change', handleChange);
+    
+    // Set random initial quote
+    setCurrentQuoteIndex(Math.floor(Math.random() * QUOTES.length));
+
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  // Quote rotation effect
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentQuoteIndex(prev => (prev + 1) % QUOTES.length);
+    }, 4000);
+    return () => clearInterval(timer);
   }, []);
 
   // Apply theme
@@ -258,48 +290,50 @@ function App() {
       </div>
 
       {/* Header */}
-      <header className="fixed top-0 w-full z-50 px-6 py-4 flex justify-between items-center backdrop-blur-md bg-background/50 border-b border-white/5">
-        <AnimatePresence mode="wait">
-          {hasInteracted ? (
-            <motion.div
-              key="back-button"
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              transition={{ duration: 0.2 }}
-            >
-              <Button 
-                variant="ghost" 
-                size="sm"
-                className="gap-2 text-muted-foreground hover:text-foreground pl-0 hover:bg-transparent"
-                onClick={resetChat}
+      <header className="fixed top-0 w-full z-50 px-6 py-4 flex justify-between items-center pointer-events-none">
+        {/* Left Side: Back Button */}
+        <div className="pointer-events-auto min-w-[40px]">
+          <AnimatePresence mode="wait">
+            {hasInteracted && (
+              <motion.div
+                key="back-button"
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                transition={{ duration: 0.2 }}
               >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="font-medium">Back</span>
-              </Button>
-            </motion.div>
-          ) : (
-            <div key="spacer" /> 
-          )}
-        </AnimatePresence>
+                <Button 
+                  variant="ghost" 
+                  size="icon"
+                  className="rounded-full bg-muted/50 hover:bg-muted/80 w-10 h-10 backdrop-blur-sm shadow-sm"
+                  onClick={resetChat}
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </Button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
         
-        {/* Persistent Search Bar in Header when interacted */}
-        <AnimatePresence>
-          {hasInteracted && (
-            <motion.div 
-              initial={{ opacity: 0, y: -20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="absolute left-1/2 -translate-x-1/2 w-full max-w-xl hidden md:block"
-            >
-               <form onSubmit={handleSubmit} className="relative group">
+        {/* Center: Persistent Search Bar (only when interacted) */}
+        <div className="absolute left-1/2 -translate-x-1/2 w-full max-w-xl hidden md:block pointer-events-auto">
+          <AnimatePresence>
+            {hasInteracted && (
+               <motion.form 
+                initial={{ y: -50, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: -50, opacity: 0 }}
+                transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
+                onSubmit={handleSubmit} 
+                className="relative group"
+              >
                 <div className="relative flex items-center gap-2">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
                   <Input 
                     value={messageInput}
                     onChange={handleInput}
                     onKeyDown={handleKeyDown}
-                    className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm"
+                    className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm backdrop-blur-md shadow-sm"
                     placeholder="Search..."
                   />
                   <Button 
@@ -339,18 +373,19 @@ function App() {
                     </motion.div>
                   )}
                 </AnimatePresence>
-              </form>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              </motion.form>
+            )}
+          </AnimatePresence>
+        </div>
         
-        <div className="flex items-center gap-2">
+        {/* Right Side: Settings & Theme (Always Visible) */}
+        <div className="flex items-center gap-2 pointer-events-auto">
           {/* Theme Toggle */}
           <Button 
             variant="ghost" 
             size="icon" 
             onClick={() => setTheme(prev => prev === "dark" ? "light" : "dark")}
-            className="rounded-full hover:bg-primary/10"
+            className="rounded-full hover:bg-primary/10 transition-colors"
           >
             <AnimatePresence mode="wait">
               {theme === "dark" ? (
@@ -381,7 +416,7 @@ function App() {
             variant="ghost" 
             size="icon" 
             onClick={() => setShowSettings(true)}
-            className="rounded-full hover:bg-primary/10"
+            className="rounded-full hover:bg-primary/10 transition-colors"
           >
             <Settings className="w-5 h-5" />
           </Button>
@@ -402,14 +437,28 @@ function App() {
               className="flex flex-col items-center justify-center w-full min-h-[60vh]"
             >
               <div className="w-full max-w-2xl flex flex-col items-center gap-6">
-                <motion.h1 
+                <motion.div 
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.1 }}
-                  className="text-4xl md:text-5xl font-bold text-center bg-clip-text text-transparent bg-gradient-to-b from-foreground to-foreground/60"
+                  className="min-h-[120px] flex items-center justify-center px-4"
                 >
-                  Where to next?
-                </motion.h1>
+                  <AnimatePresence mode="wait">
+                    <motion.h1 
+                      key={currentQuoteIndex}
+                      initial={{ opacity: 0, y: 20, filter: "blur(10px)" }}
+                      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                      exit={{ opacity: 0, y: -20, filter: "blur(10px)" }}
+                      transition={{ duration: 0.8, ease: "easeInOut" }}
+                      className={cn(
+                        "text-3xl md:text-5xl font-bold text-center leading-tight py-2 transition-colors duration-500",
+                        theme === 'light' ? QUOTES[currentQuoteIndex].color.light : QUOTES[currentQuoteIndex].color.dark
+                      )}
+                    >
+                      {QUOTES[currentQuoteIndex].text}
+                    </motion.h1>
+                  </AnimatePresence>
+                </motion.div>
 
                 <div className="relative w-full group">
                   {/* Breathing Background Glow */}
