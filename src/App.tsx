@@ -259,10 +259,25 @@ function App() {
     try {
       const response = await invoke("send_message", { message: messageInput }) as FullResponse;
       
+      // Check for COMMAND_OPEN_URL
+      let content = response.content;
+      const commandMatch = content.match(/^COMMAND_OPEN_URL:\s*(https?:\/\/[^\s]+)/);
+      
+      if (commandMatch) {
+        const url = commandMatch[1];
+        try {
+          await invoke("create_webview", { url });
+          // Remove the command line from content
+          content = content.replace(/^COMMAND_OPEN_URL:.*(\r\n|\r|\n)?/, '');
+        } catch (error) {
+          console.error("Failed to auto-open URL:", error);
+        }
+      }
+
       const assistantMessage: ChatMessage = {
         id: Date.now().toString(),
         role: "assistant",
-        content: response.content,
+        content: content,
         timestamp: Date.now(),
       };
 
@@ -460,7 +475,7 @@ function App() {
             variant="ghost" 
             size="icon" 
             onClick={() => setTheme(prev => prev === "dark" ? "light" : "dark")}
-            className="rounded-full hover:bg-primary/10 transition-colors"
+            className="rounded-full bg-muted/50 hover:bg-muted w-10 h-10 backdrop-blur-sm shadow-sm transition-all border border-transparent hover:border-border"
           >
             <AnimatePresence mode="wait">
               {theme === "dark" ? (
@@ -491,7 +506,7 @@ function App() {
             variant="ghost" 
             size="icon" 
             onClick={() => setShowSettings(true)}
-            className="rounded-full hover:bg-primary/10 transition-colors"
+            className="rounded-full bg-muted/50 hover:bg-muted w-10 h-10 backdrop-blur-sm shadow-sm transition-all border border-transparent hover:border-border"
           >
             <Settings className="w-5 h-5" />
           </Button>
