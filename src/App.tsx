@@ -107,10 +107,23 @@ function App() {
 
   // Quote rotation effect
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentQuoteIndex(prev => (prev + 1) % QUOTES.length);
-    }, 4000);
-    return () => clearInterval(timer);
+    let timeoutId: number;
+
+    const scheduleNextRotation = () => {
+      // Random duration between 8000ms and 15000ms
+      const duration = Math.floor(Math.random() * (15000 - 8000 + 1)) + 8000;
+      
+      timeoutId = window.setTimeout(() => {
+        setCurrentQuoteIndex(prev => (prev + 1) % QUOTES.length);
+        scheduleNextRotation();
+      }, duration);
+    };
+
+    scheduleNextRotation();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   }, []);
 
   // Apply theme
@@ -284,9 +297,48 @@ function App() {
   return (
     <div className="min-h-screen w-full bg-background text-foreground overflow-hidden flex flex-col font-sans selection:bg-primary/20">
       {/* Background Ambience */}
-      <div className="fixed inset-0 z-0 pointer-events-none">
-        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-primary/5 blur-[120px]" />
-        <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-blue-500/5 blur-[120px]" />
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden">
+        <motion.div 
+          animate={{ 
+            scale: [1, 1.2, 1],
+            x: [0, 50, 0],
+            y: [0, 30, 0],
+          }}
+          transition={{ 
+            duration: 20, 
+            repeat: Infinity,
+            ease: "easeInOut" 
+          }}
+          className="absolute top-[-20%] left-[-10%] w-[70%] h-[70%] rounded-full bg-primary/10 blur-[120px] mix-blend-multiply dark:mix-blend-screen" 
+        />
+        <motion.div 
+          animate={{ 
+            scale: [1, 1.1, 1],
+            x: [0, -30, 0],
+            y: [0, 50, 0],
+          }}
+          transition={{ 
+            duration: 25, 
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 2
+          }}
+          className="absolute bottom-[-20%] right-[-10%] w-[60%] h-[60%] rounded-full bg-blue-500/10 blur-[120px] mix-blend-multiply dark:mix-blend-screen" 
+        />
+        <motion.div 
+          animate={{ 
+            scale: [1, 1.3, 1],
+            x: [0, 40, 0],
+            y: [0, -40, 0],
+          }}
+          transition={{ 
+            duration: 30, 
+            repeat: Infinity,
+            ease: "easeInOut",
+            delay: 5
+          }}
+          className="absolute top-[40%] left-[30%] w-[50%] h-[50%] rounded-full bg-purple-500/10 blur-[120px] mix-blend-multiply dark:mix-blend-screen" 
+        />
       </div>
 
       {/* Header */}
@@ -451,7 +503,9 @@ function App() {
                       exit={{ opacity: 0, y: -20, filter: "blur(10px)" }}
                       transition={{ duration: 0.8, ease: "easeInOut" }}
                       className={cn(
-                        "text-3xl md:text-5xl font-bold text-center leading-tight py-2 transition-colors duration-500",
+                        "font-bold text-center py-2 transition-colors duration-500 whitespace-nowrap overflow-hidden text-ellipsis max-w-full block",
+                        QUOTES[currentQuoteIndex].text.length > 40 ? "text-xl md:text-3xl" : 
+                        QUOTES[currentQuoteIndex].text.length > 20 ? "text-2xl md:text-4xl" : "text-3xl md:text-5xl",
                         theme === 'light' ? QUOTES[currentQuoteIndex].color.light : QUOTES[currentQuoteIndex].color.dark
                       )}
                     >
