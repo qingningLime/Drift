@@ -409,7 +409,7 @@ pub async fn send_message(
     
     if !disable_web_search && !message.is_empty() {
         // 执行联网搜索
-        match baidu_search(&message).await {
+        match web_search(&message).await {
             Ok(results) => {
                 if !results.is_empty() {
                     search_results = results.clone();
@@ -440,10 +440,10 @@ pub async fn send_message(
              3. 如果搜索结果与用户问题无关，请忽略搜索结果，使用你的常识回答\n\
              4. 如果使用了搜索结果，请在最后标注来源\n\
              5. 保持回答的准确性和客观性\n\
-             6. 【重要】如果用户明确希望打开某个特定网站（例如搜索“微信文件传输助手”、“某某官网”等），请直接在回复的开头（第一行）输出该网站的URL，格式为：COMMAND_OPEN_URL: https://example.com。如果用户只是查询信息而不需要打开特定网站，请不要输出此格式。\n\n\
+            【重要】如果用户明确希望打开某个特定网站（例如搜索“微信文件传输助手”、“某某的官网”等，这一类指向具体的个体的搜索内容），请直接在回复的开头（第一行）输出该网站的URL，格式为：COMMAND_OPEN_URL: https://example.com。如果用户只是为了查询、了解信息则是不需要打开特定网站(比如单纯搜索某个名称，而不是指向具体的个体：例如“微信文件传输助手”就是一个指向具体的个体，需要打开，而“小米”是一个有多种含义的词，可能指代多个不同的个体所以不需要打开)，请不要输出此格式。\n\n\
              相关的网络搜索结果如下：\n\
              {}\n\
-             请根据以上搜索结果和你的知识回答用户问题。最终输出的内容应该是应该Markdown格式的详细报告。输出格式：开头用一级标题字号尽可能完整且简洁的回答用户提问，后面再用简洁的语言尽可能详细说明，后面不需要总结（因为前面已经总结过了），但是需要注明信息来源",
+             请根据以上搜索结果和你的知识回答（这是最重要的，因为搜索结果可能是极度片面的，比如：“小米”是一家科技公司，但是也是一种食品，所以给用户的回复需要是全面的）用户问题。最终输出的内容应该是应该Markdown格式的详细报告。输出格式：尽可能完整且简洁的回答用户提问，后面再用简洁的语言尽可能详细说明，后面不需要总结（因为前面已经总结过了），但是需要注明信息来源",
             search_results_context
         );
         
@@ -697,15 +697,149 @@ async fn extract_webpage_content(result: &SearchResult) -> Result<String, String
     Ok(content)
 }
 
-/// 执行百度搜索
+fn compact_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn looks_like_antispider(html: &str) -> bool {
+    let lower = html.to_lowercase();
+    lower.contains("antispider")
+        || lower.contains("verify")
+        || lower.contains("captcha")
+        || html.contains("请输入验证码")
+        || html.contains("安全验证")
+}
+
 async fn baidu_search(query: &str) -> Result<Vec<SearchResult>, String> {
-    let client = Client::new();
-    // 使用百度搜索API URL，tn=json 参数表示返回JSON格式结果
-    let url = format!("https://www.baidu.com/s?wd={}&tn=json", query);
-    
+    let encoded_query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let url = format!("https://www.baidu.com/s?wd={}", encoded_query);
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut last_err: Option<String> = None;
+
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            let jitter = 200 + (rand::random::<u64>() % 600);
+            tokio::time::sleep(tokio::time::Duration::from_millis(jitter)).await;
+        }
+
+        let response = client
+            .get(&url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            )
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            .header("Referer", "https://www.baidu.com/")
+            .send()
+            .await;
+
+        let response = match response {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = Some(format!("搜索请求失败: {}", e));
+                continue;
+            }
+        };
+
+        if !response.status().is_success() {
+            last_err = Some(format!("搜索失败，HTTP状态码: {}", response.status()));
+            continue;
+        }
+
+        let html = match response.text().await {
+            Ok(t) => t,
+            Err(e) => {
+                last_err = Some(format!("获取响应文本失败: {}", e));
+                continue;
+            }
+        };
+
+        if looks_like_antispider(&html) {
+            last_err = Some("百度返回疑似反爬/验证页面".to_string());
+            continue;
+        }
+
+        let document = Html::parse_document(&html);
+        let result_selector =
+            Selector::parse("#content_left .result, #content_left .result-op").map_err(|e| e.to_string())?;
+        let title_link_selector = Selector::parse("h3 a").map_err(|e| e.to_string())?;
+        let snippet_selector = Selector::parse(".c-abstract, .content-right_8Zs40, .c-span-last").ok();
+
+        let mut results = Vec::new();
+
+        for result_el in document.select(&result_selector) {
+            let Some(a) = result_el.select(&title_link_selector).next() else {
+                continue;
+            };
+
+            let title = compact_text(&a.text().collect::<String>());
+            let href = a.value().attr("href").unwrap_or("").to_string();
+            if title.is_empty() || href.is_empty() {
+                continue;
+            }
+
+            let snippet = if let Some(sel) = &snippet_selector {
+                result_el
+                    .select(sel)
+                    .next()
+                    .map(|el| compact_text(&el.text().collect::<String>()))
+                    .unwrap_or_else(|| compact_text(&result_el.text().collect::<String>()))
+            } else {
+                compact_text(&result_el.text().collect::<String>())
+            };
+
+            let snippet = if snippet.len() > 220 {
+                snippet.chars().take(220).collect::<String>()
+            } else {
+                snippet
+            };
+
+            results.push(SearchResult {
+                title,
+                url: href,
+                snippet: if snippet.is_empty() { "无摘要".to_string() } else { snippet },
+            });
+
+            if results.len() >= 10 {
+                break;
+            }
+        }
+
+        return Ok(results);
+    }
+
+    Err(last_err.unwrap_or_else(|| "百度搜索失败".to_string()))
+}
+
+async fn bing_search(query: &str) -> Result<Vec<SearchResult>, String> {
+    let encoded_query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let url = format!("https://www.bing.com/search?q={}&setlang=zh-hans", encoded_query);
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+
     let response = client
         .get(&url)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        )
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .send()
         .await
         .map_err(|e| format!("搜索请求失败: {}", e))?;
@@ -714,46 +848,45 @@ async fn baidu_search(query: &str) -> Result<Vec<SearchResult>, String> {
         return Err(format!("搜索失败，HTTP状态码: {}", response.status()));
     }
 
-    let json_value: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("解析搜索结果失败: {}", e))?;
+    let html = response.text().await.map_err(|e| format!("获取响应文本失败: {}", e))?;
+    let document = Html::parse_document(&html);
+
+    let item_selector = Selector::parse("li.b_algo").map_err(|e| e.to_string())?;
+    let title_link_selector = Selector::parse("h2 a").map_err(|e| e.to_string())?;
+    let snippet_selector = Selector::parse("p").map_err(|e| e.to_string())?;
 
     let mut results = Vec::new();
-    
-    // 尝试从返回的JSON中提取搜索结果
-    if let Some(entries) = json_value["feed"]["entry"].as_array() {
-        for entry in entries {
-            let title = entry["title"].as_str().unwrap_or("无标题").to_string();
-            let url = entry["url"].as_str().unwrap_or("").to_string();
-            let snippet = entry["abs"].as_str().unwrap_or("无摘要").to_string();
-            
-            results.push(SearchResult {
-                title: title.clone(),
-                url: url.clone(),
-                snippet: snippet.clone(),
-            });
+
+    for item in document.select(&item_selector) {
+        let Some(a) = item.select(&title_link_selector).next() else {
+            continue;
+        };
+        let title = compact_text(&a.text().collect::<String>());
+        let href = a.value().attr("href").unwrap_or("").to_string();
+        if title.is_empty() || href.is_empty() {
+            continue;
+        }
+
+        let snippet = item
+            .select(&snippet_selector)
+            .next()
+            .map(|el| compact_text(&el.text().collect::<String>()))
+            .unwrap_or_else(|| "无摘要".to_string());
+
+        results.push(SearchResult { title, url: href, snippet });
+        if results.len() >= 10 {
+            break;
         }
     }
 
-    // 实时输出搜索结果到终端
-    if !results.is_empty() {
-        println!("搜索查询: {}", query);
-        println!("找到 {} 个搜索结果:", results.len());
-        for (i, result) in results.iter().enumerate() {
-            println!("--- 搜索结果 {} ---", i + 1);
-            println!("标题: {}", result.title);
-            println!("摘要: {}", result.snippet);
-            println!("链接: {}", result.url);
-            println!();
-        }
-    } else {
-        println!("搜索查询: {}", query);
-        println!("未找到相关搜索结果");
-    }
-
-    // 如果没有找到预期格式的结果，返回空数组而不是错误
     Ok(results)
+}
+
+async fn web_search(query: &str) -> Result<Vec<SearchResult>, String> {
+    match baidu_search(query).await {
+        Ok(results) if !results.is_empty() => Ok(results),
+        _ => bing_search(query).await.or(Ok(vec![])),
+    }
 }
 
 // 获取百度搜索建议
