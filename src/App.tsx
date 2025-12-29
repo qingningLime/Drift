@@ -194,7 +194,12 @@ function App() {
       };
 
       setChatMessages(prev => [...prev, assistantMessage]);
-      setSearchResults(response.search_results.filter(r => r.title && r.title.trim().length > 0)); // Filter empty titles
+      setSearchResults(response.search_results.filter(r => {
+        const title = r.title?.trim();
+        if (!title) return false;
+        const lowerTitle = title.toLowerCase();
+        return !["无标题", "untitled", "no title"].some(t => lowerTitle.includes(t));
+      }));
     } catch (error) {
       console.error("Failed to send message:", error);
       setChatMessages(prev => [...prev, {
@@ -298,7 +303,7 @@ function App() {
                       initial={{ opacity: 0, y: -10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -10 }}
-                      className="absolute top-full left-0 right-0 mt-2 p-2 bg-card/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                      className="absolute top-full left-0 right-0 mt-2 p-2 bg-background/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
                     >
                       {suggestions.map((s, i) => (
                         <div
@@ -370,15 +375,15 @@ function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 flex flex-col w-full max-w-7xl mx-auto px-4 pt-24 pb-10">
-        
-        {/* Hero Search Section - Only show when NOT interacted */}
-        <AnimatePresence>
-          {!hasInteracted && (
+        <AnimatePresence mode="wait">
+          {!hasInteracted ? (
+            /* Hero Search Section */
             <motion.div 
+              key="hero"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95, y: -20 }}
-              transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
+              exit={{ opacity: 0, scale: 0.95, filter: "blur(10px)" }}
+              transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
               className="flex flex-col items-center justify-center w-full min-h-[60vh]"
             >
               <div className="w-full max-w-2xl flex flex-col items-center gap-6">
@@ -392,7 +397,14 @@ function App() {
                 </motion.h1>
 
                 <div className="relative w-full group">
-                  <div className="absolute inset-0 bg-gradient-to-r from-primary/20 to-blue-500/20 rounded-2xl blur-xl opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                  {/* Breathing Background Glow */}
+                  <motion.div 
+                    className="absolute inset-0 bg-gradient-to-r from-primary/30 via-blue-500/20 to-primary/30 rounded-2xl blur-xl"
+                    animate={{ opacity: [0.3, 0.6, 0.3] }}
+                    transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
+                    whileHover={{ opacity: 0.8, scale: 1.02, transition: { duration: 0.3 } }}
+                  />
+                  
                   <form onSubmit={handleSubmit} className="relative">
                     <div className="relative flex items-center">
                       <Search className="absolute left-4 w-5 h-5 text-muted-foreground" />
@@ -401,9 +413,9 @@ function App() {
                         onChange={handleInput}
                         onKeyDown={handleKeyDown}
                         placeholder="Search anything or enter URL..."
-                        className="h-14 pl-12 pr-4 rounded-2xl text-lg shadow-lg border-white/10 bg-background/80 hover:bg-background/90 focus:bg-background transition-all"
+                        className="h-14 pl-12 pr-4 rounded-2xl text-lg shadow-lg border-white/10 bg-background/80 hover:bg-background/90 focus:bg-background transition-all relative z-10"
                       />
-                      <div className="absolute right-2">
+                      <div className="absolute right-2 z-20">
                         <Button 
                           size="sm" 
                           className={cn(
@@ -423,7 +435,7 @@ function App() {
                           initial={{ opacity: 0, y: -10 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -10 }}
-                          className="absolute top-full left-0 right-0 mt-2 p-2 bg-card/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
+                          className="absolute top-full left-0 right-0 mt-2 p-2 bg-background/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-50"
                         >
                           {suggestions.map((s, i) => (
                             <div
@@ -448,15 +460,13 @@ function App() {
                 </div>
               </div>
             </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Result View - Only show when interacted */}
-        <AnimatePresence>
-          {hasInteracted && (
+          ) : (
+            /* Result View */
             <motion.div 
+              key="results"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
               transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
               className="w-full h-full flex flex-col gap-6 pb-10"
             >
@@ -470,7 +480,7 @@ function App() {
               <div className="flex flex-col lg:flex-row gap-8">
                 {/* LEFT COLUMN: AI Answer */}
                 <div className="flex-1 min-w-0 space-y-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider sticky top-20 bg-background/80 backdrop-blur-sm py-2 z-10">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">
                     <AlignLeft className="w-4 h-4" />
                     Answer
                   </div>
@@ -500,42 +510,45 @@ function App() {
                 <div className="lg:w-[350px] shrink-0 space-y-4">
                   {searchResults.length > 0 && (
                     <>
-                      <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider sticky top-20 bg-background/80 backdrop-blur-sm py-2 z-10">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">
                         <Library className="w-4 h-4" />
                         Sources
                       </div>
-                      <div className="flex flex-col gap-3">
-                        {searchResults.map((result, idx) => (
-                          <Card 
-                            key={idx} 
-                            className="group hover:bg-accent/50 transition-colors cursor-pointer border-white/10 overflow-hidden"
-                            onClick={() => invoke("create_webview", { url: result.url })}
-                          >
-                            <CardContent className="p-4 flex flex-col gap-2">
-                              <h4 className="font-medium text-sm line-clamp-2 group-hover:text-primary transition-colors leading-snug">
-                                {result.title}
-                              </h4>
-                              {result.snippet && (
-                                <p className="text-xs text-muted-foreground line-clamp-2">
-                                  {result.snippet}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-1">
-                                <div className="w-4 h-4 rounded-full bg-muted flex items-center justify-center shrink-0 overflow-hidden">
-                                  <img 
-                                    src={`https://www.google.com/s2/favicons?domain=${getHostname(result.url)}`} 
-                                    alt="icon"
-                                    className="w-full h-full object-cover opacity-70"
-                                    onError={(e) => {
-                                      (e.target as HTMLImageElement).style.display = 'none';
-                                    }}
-                                  />
+                      <div className="relative">
+                        <div className="flex flex-col gap-3 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+                          {searchResults.map((result, idx) => (
+                            <Card 
+                              key={idx} 
+                              className="group shrink-0 hover:bg-accent/50 transition-all duration-300 cursor-pointer border-white/10 overflow-hidden hover:scale-[1.02] active:scale-[0.98]"
+                              onClick={() => invoke("create_webview", { url: result.url })}
+                            >
+                              <CardContent className="p-4 flex flex-col gap-2">
+                                <h4 className="font-medium text-sm line-clamp-2 group-hover:text-primary transition-colors leading-snug">
+                                  {result.title}
+                                </h4>
+                                {result.snippet && (
+                                  <p className="text-xs text-muted-foreground line-clamp-2">
+                                    {result.snippet}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-1">
+                                  <div className="w-4 h-4 rounded-full bg-muted flex items-center justify-center shrink-0 overflow-hidden">
+                                    <img 
+                                      src={`https://www.google.com/s2/favicons?domain=${getHostname(result.url)}`} 
+                                      alt="icon"
+                                      className="w-full h-full object-cover opacity-70"
+                                      onError={(e) => {
+                                        (e.target as HTMLImageElement).style.display = 'none';
+                                      }}
+                                    />
+                                  </div>
+                                  <span className="truncate max-w-[200px]">{getHostname(result.url)}</span>
                                 </div>
-                                <span className="truncate max-w-[200px]">{getHostname(result.url)}</span>
-                              </div>
-                            </CardContent>
-                          </Card>
-                        ))}
+                              </CardContent>
+                            </Card>
+                          ))}
+                        </div>
+                        <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-background to-transparent pointer-events-none" />
                       </div>
                     </>
                   )}
@@ -545,61 +558,75 @@ function App() {
             </motion.div>
           )}
         </AnimatePresence>
-
       </main>
 
       {/* Settings Modal */}
-      {showSettings && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <Card className="w-full max-w-md bg-background border-white/10 shadow-2xl">
-            <CardContent className="p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-semibold">Settings</h2>
-                <Button variant="ghost" size="sm" onClick={() => setShowSettings(false)}>Close</Button>
-              </div>
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">API Base URL</label>
-                  <Input 
-                    value={config.apiBase} 
-                    onChange={(e) => setConfig({...config, apiBase: e.target.value})}
-                    placeholder="https://api.openai.com/v1"
-                  />
-                </div>
+      <AnimatePresence>
+        {showSettings && (
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 20 }}
+              transition={{ type: "spring", damping: 25, stiffness: 300 }}
+              className="w-full max-w-md"
+            >
+              <Card className="w-full bg-background border-white/10 shadow-2xl">
+                <CardContent className="p-6">
+                  <div className="flex justify-between items-center mb-6">
+                    <h2 className="text-xl font-semibold">Settings</h2>
+                    <Button variant="ghost" size="sm" onClick={() => setShowSettings(false)}>Close</Button>
+                  </div>
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">API Base URL</label>
+                      <Input 
+                        value={config.apiBase} 
+                        onChange={(e) => setConfig({...config, apiBase: e.target.value})}
+                        placeholder="https://api.openai.com/v1"
+                      />
+                    </div>
 
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">API Key</label>
-                  <Input 
-                    type="password" 
-                    value={config.apiKey} 
-                    onChange={(e) => setConfig({...config, apiKey: e.target.value})}
-                    placeholder="sk-..."
-                  />
-                </div>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">API Key</label>
+                      <Input 
+                        type="password" 
+                        value={config.apiKey} 
+                        onChange={(e) => setConfig({...config, apiKey: e.target.value})}
+                        placeholder="sk-..."
+                      />
+                    </div>
 
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Model</label>
-                  <Input 
-                    value={config.model} 
-                    onChange={(e) => setConfig({...config, model: e.target.value})}
-                    placeholder="gpt-3.5-turbo"
-                  />
-                </div>
+                    <div className="space-y-2">
+                      <label className="text-sm font-medium">Model</label>
+                      <Input 
+                        value={config.model} 
+                        onChange={(e) => setConfig({...config, model: e.target.value})}
+                        placeholder="gpt-3.5-turbo"
+                      />
+                    </div>
 
-                <Button 
-                  className="w-full mt-4" 
-                  onClick={async () => {
-                    await invoke("save_config", { config });
-                    setShowSettings(false);
-                  }}
-                >
-                  Save Changes
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+                    <Button 
+                      className="w-full mt-4" 
+                      onClick={async () => {
+                        await invoke("save_config", { config });
+                        setShowSettings(false);
+                      }}
+                    >
+                      Save Changes
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
