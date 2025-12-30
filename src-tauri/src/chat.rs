@@ -789,8 +789,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             opacity: 0;
                             transition: opacity 0.3s;
                         }}
-                        .drift-notification:hover .drift-card-glow,
-                        .drift-chat-interface:hover .drift-card-glow {{
+                        .drift-notification:hover .drift-card-glow {{
                             opacity: 1;
                         }}
                         
@@ -952,17 +951,24 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             width: 32px;
                             height: 32px;
                             border-radius: 50%;
-                            background: transparent;
-                            color: #007AFF;
+                            background: #007AFF;
+                            color: white;
                             border: none;
                             cursor: pointer;
                             display: flex;
                             align-items: center;
                             justify-content: center;
                             transition: all 0.2s;
+                            box-shadow: 0 2px 5px rgba(0, 122, 255, 0.3);
                         }}
                         .drift-send-btn:hover {{
-                            background: rgba(0, 122, 255, 0.1);
+                            background: #0063CC;
+                            box-shadow: 0 4px 8px rgba(0, 122, 255, 0.4);
+                        }}
+                        .drift-send-btn svg {{
+                            fill: currentColor;
+                            width: 16px;
+                            height: 16px;
                         }}
                         .drift-suggestions {{
                             height: 20px;
@@ -1060,7 +1066,6 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const chatInterface = document.createElement('div');
                 chatInterface.className = 'drift-chat-interface';
                 chatInterface.innerHTML = `
-                    <div class="drift-card-glow"></div>
                     <div class="drift-chat-header">
                         <div class="drift-chat-title">Drift</div>
                         <div class="drift-close-btn">×</div>
@@ -1155,6 +1160,10 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     notification.style.transform = 'translateX(120%)';
                     notification.style.opacity = '0';
                     
+                    // Hide handle when chat is open
+                    handle.style.opacity = '0';
+                    handle.style.pointerEvents = 'none';
+                    
                     chatInterface.style.display = 'flex';
                     // Force reflow
                     chatInterface.offsetHeight; 
@@ -1178,6 +1187,11 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 closeBtn.addEventListener('click', () => {{
                     chatInterface.style.transform = 'translateX(120%)';
                     chatInterface.style.opacity = '0';
+                    
+                    // Show handle when chat is closed
+                    handle.style.opacity = '';
+                    handle.style.pointerEvents = 'auto';
+
                     setTimeout(() => {{
                         // chatInterface.style.display = 'none'; // Keep it to allow transition out
                     }}, 500);
