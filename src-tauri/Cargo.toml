@@ -30,3 +30,4 @@ scraper = "0.18"
 rand = "0.8"
 tauri-plugin-opener = "2"
 url = "2.5"  # 添加URL解析库
+base64 = "0.22.1"

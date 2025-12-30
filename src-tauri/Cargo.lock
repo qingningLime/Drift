@@ -811,6 +811,7 @@ dependencies = [
 name = "drift"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "directories",
  "futures-util",
  "rand 0.8.5",

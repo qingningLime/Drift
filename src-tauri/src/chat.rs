@@ -12,6 +12,7 @@ use tauri::{WebviewWindowBuilder, WebviewUrl, Emitter};
 use tauri::Manager;
 use std::time::SystemTime;
 use futures_util::StreamExt;
+use base64::prelude::*;
 
 // 用于生成唯一的webview标签
 static WINDOW_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -507,6 +508,8 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
         };
         
         // 注入JavaScript代码来监听页面行为 - 核心实现
+        const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128.png");
+        let icon_b64 = BASE64_STANDARD.encode(ICON_BYTES);
         let js_script = format!(r#"
         (function() {{
             {cookie_inject_script}
@@ -639,16 +642,10 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     .drift-icon {{
                         width: 40px;
                         height: 40px;
-                        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
                         border-radius: 10px;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
+                        object-fit: cover;
                         flex-shrink: 0;
-                        color: white;
-                        font-weight: bold;
-                        font-size: 20px;
-                        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+                        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
                     }}
                     .drift-content {{
                         flex: 1;
@@ -682,7 +679,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const notification = document.createElement('div');
                 notification.className = 'drift-notification';
                 notification.innerHTML = `
-                    <div class="drift-icon">D</div>
+                    <img class="drift-icon" src="data:image/png;base64,{icon_b64}" />
                     <div class="drift-content">
                         <div class="drift-title">Drift</div>
                         <div class="drift-message">Opened new window for: ${{document.title || window.location.hostname}}</div>
