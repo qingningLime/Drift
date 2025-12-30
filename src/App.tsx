@@ -81,6 +81,8 @@ function App() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [currentQuoteIndex, setCurrentQuoteIndex] = useState(0);
   const contentRef = useRef<HTMLDivElement>(null);
+  const headerSearchFormRef = useRef<HTMLFormElement>(null);
+  const heroSearchFormRef = useRef<HTMLFormElement>(null);
 
   // Derived state
   const userQuery = chatMessages.find(m => m.role === "user")?.content || messageInput;
@@ -157,6 +159,26 @@ function App() {
     root.classList.remove("light", "dark");
     root.classList.add(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (suggestions.length === 0) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+
+      const inHeader = headerSearchFormRef.current?.contains(target) ?? false;
+      const inHero = heroSearchFormRef.current?.contains(target) ?? false;
+
+      if (!inHeader && !inHero) {
+        setSuggestions([]);
+        setActiveSuggestionIndex(-1);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [suggestions.length]);
 
   const loadConfig = async () => {
     try {
@@ -415,6 +437,7 @@ function App() {
           <AnimatePresence>
             {hasInteracted && (
                <motion.form 
+                ref={headerSearchFormRef}
                 initial={{ y: -50, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: -50, opacity: 0 }}
@@ -422,19 +445,19 @@ function App() {
                 onSubmit={handleSubmit} 
                 className="relative group"
               >
-                <div className="relative flex items-center gap-2">
+                <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
                   <Input 
                     value={messageInput}
                     onChange={handleInput}
                     onKeyDown={handleKeyDown}
-                    className="h-10 pl-9 pr-4 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm backdrop-blur-md shadow-sm"
+                    className="h-10 pl-9 pr-20 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm backdrop-blur-md shadow-sm focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none"
                     placeholder="Search..."
                   />
                   <Button 
                     type="submit"
                     size="sm"
-                    className="rounded-full px-4 h-10"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full px-4 h-8"
                   >
                     Search
                   </Button>
@@ -566,7 +589,7 @@ function App() {
                     whileHover={{ opacity: 1, scale: 1.05, transition: { duration: 0.3 } }}
                   />
                   
-                  <form onSubmit={handleSubmit} className="relative">
+                  <form ref={heroSearchFormRef} onSubmit={handleSubmit} className="relative">
                     <div className="relative flex items-center">
                       <Search className="absolute left-4 w-5 h-5 text-muted-foreground" />
                       <Input 
