@@ -511,7 +511,7 @@ function App() {
         </div>
         
         {/* Center: Persistent Search Bar (only when interacted) */}
-        <div className="absolute left-1/2 -translate-x-1/2 w-full max-w-xl hidden md:block pointer-events-auto">
+        <div className="flex-1 max-w-xl mx-4 hidden md:block pointer-events-auto">
           <AnimatePresence>
             {hasInteracted && (
                <motion.form 
@@ -521,7 +521,7 @@ function App() {
                 exit={{ y: -50, opacity: 0 }}
                 transition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
                 onSubmit={handleSubmit} 
-                className="relative group"
+                className="relative group w-full"
               >
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
@@ -529,7 +529,7 @@ function App() {
                     value={messageInput}
                     onChange={handleInput}
                     onKeyDown={handleKeyDown}
-                    className="h-10 pl-9 pr-20 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm backdrop-blur-md shadow-sm focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none"
+                    className="h-10 pl-9 pr-20 rounded-full bg-muted/50 border-transparent hover:bg-muted focus:bg-background focus:border-primary/20 transition-all text-sm backdrop-blur-md shadow-sm focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none w-full"
                     placeholder="Search..."
                   />
                   <Button 
@@ -977,7 +977,7 @@ function App() {
                   </div>
                   
                   <Card className="border-0 bg-transparent shadow-none">
-                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold prose-a:text-blue-600 dark:prose-a:text-blue-400 prose-a:no-underline hover:prose-a:underline">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold prose-a:text-foreground prose-a:font-medium prose-a:underline prose-a:decoration-foreground/30 hover:prose-a:decoration-foreground prose-a:underline-offset-4 prose-th:text-foreground prose-td:text-foreground/90 prose-tr:border-white/10">
                       {isLoading && !aiResponse ? (
                         <div className="flex flex-col gap-4">
                           <div className="flex items-center gap-2 text-muted-foreground">
