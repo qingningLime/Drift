@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use tokio::sync::Mutex;
@@ -6,10 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use reqwest::Client;
 use scraper::{Html, Selector};
-use url::Url; // 添加URL解析库
-use tauri::{WebviewWindowBuilder, WebviewUrl};
+use url::Url;
+use tauri::{WebviewWindowBuilder, WebviewUrl, Emitter};
 use tauri::Manager;
 use std::time::SystemTime;
+use futures_util::StreamExt;
 
 // 用于生成唯一的webview标签
 static WINDOW_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -602,62 +604,81 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
     Ok(label)
 }
 
-// 发送消息并获取完整响应（包含AI回复和搜索结果）
+// 发送消息并启动流式响应
 #[tauri::command]
 pub async fn send_message(
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     message: String,
-) -> Result<FullResponse, String> {
+) -> Result<(), String> {
     // 检查输入是否为URL
     if is_valid_url(&message) && !state.chat.lock().await.config.disable_web_search {
-        // 如果输入是URL，直接打开新窗口浏览该网页
-        println!("检测到URL输入: {}", message);
-        match create_webview(app_handle, message.clone()).await {
-            Ok(window_label) => {
-                println!("已在新窗口中打开网页: {} (标签: {})", message, window_label);
-                // 返回一个提示信息，告诉用户已在新窗口打开网页
-                return Ok(FullResponse {
-                    content: format!("已在新窗口中打开网页: {}", message),
-                    search_results: vec![],
-                    extracted_contents: String::new(),
-                });
-            },
-            Err(e) => {
-                eprintln!("打开网页失败: {}", e);
-                return Ok(FullResponse {
-                    content: format!("无法打开网页 {}: {}", message, e),
-                    search_results: vec![],
-                    extracted_contents: String::new(),
-                });
+        let app_handle_clone = app_handle.clone();
+        let message_clone = message.clone();
+        tauri::async_runtime::spawn(async move {
+            println!("检测到URL输入: {}", message_clone);
+            match create_webview(app_handle_clone.clone(), message_clone.clone()).await {
+                Ok(window_label) => {
+                    println!("已在新窗口中打开网页: {} (标签: {})", message_clone, window_label);
+                    let _ = app_handle_clone.emit("ai-response-chunk", format!("已在新窗口中打开网页: {}", message_clone));
+                },
+                Err(e) => {
+                    eprintln!("打开网页失败: {}", e);
+                    let _ = app_handle_clone.emit("ai-response-chunk", format!("无法打开网页 {}: {}", message_clone, e));
+                }
             }
-        }
+            let _ = app_handle_clone.emit("ai-response-done", ());
+        });
+        return Ok(());
     }
     
-    // 克隆需要的数据，然后释放锁
+    // 克隆需要的数据
     let (api_key, api_base, model, temperature, system_prompt, disable_web_search) = {
         let chat_state = state.chat.lock().await;
-        
-        // 获取配置
         let config = &chat_state.config;
-        
-        // 检查API密钥
         if config.api_key.is_empty() {
             return Err("API key is not configured".to_string());
         }
-        
         (config.api_key.clone(), config.api_base.clone(), 
          config.model.clone(), config.temperature, 
          config.system_prompt.clone(), config.disable_web_search)
     };
     
-    // 创建HTTP客户端
-    let client = Client::new();
+    // 启动异步任务处理请求
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = process_chat_stream(
+            app_handle,
+            message,
+            api_key,
+            api_base,
+            model,
+            temperature,
+            system_prompt,
+            disable_web_search
+        ).await {
+            eprintln!("Chat stream error: {}", e);
+            // 这里我们不emit error，因为可能已经发送了一些chunk。
+            // 可以在前端通过 monitor "ai-response-done" to stop loading.
+            // 或者发送一个专门的 error chunk
+        }
+    });
     
-    // 构造请求消息
+    Ok(())
+}
+
+async fn process_chat_stream(
+    app_handle: tauri::AppHandle,
+    message: String,
+    api_key: String,
+    api_base: String,
+    model: String,
+    temperature: f32,
+    system_prompt: String,
+    disable_web_search: bool,
+) -> Result<(), String> {
+    // 1. 构造消息
     let mut messages = vec![];
     
-    // 添加系统消息
     if !system_prompt.is_empty() {
         messages.push(serde_json::json!({
             "role": "system",
@@ -665,28 +686,22 @@ pub async fn send_message(
         }));
     }
     
-    // 执行联网搜索获取相关信息
+    // 2. 联网搜索
     let mut search_results_context = String::new();
-    let mut search_results = Vec::new();
     
     if !disable_web_search && !message.is_empty() {
-        // 执行联网搜索
-        match web_search(&message).await {
-            Ok(results) => {
-                if !results.is_empty() {
-                    search_results = results.clone();
-                    // 并发提取搜索结果网页内容
-                    let detailed_content = extract_content_from_search_results(&results).await;
-                    search_results_context.push_str(&detailed_content);
-                }
-            }
-            Err(e) => {
-                eprintln!("搜索执行失败: {}", e);
+        if let Ok(results) = web_search(&message).await {
+            if !results.is_empty() {
+                // 发送搜索结果给前端
+                let _ = app_handle.emit("search-results", &results);
+                
+                // 提取内容
+                let detailed_content = extract_content_from_search_results(&results).await;
+                search_results_context.push_str(&detailed_content);
             }
         }
     }
     
-    // 添加用户消息
     messages.push(serde_json::json!({
         "role": "user",
         "content": message
@@ -696,16 +711,16 @@ pub async fn send_message(
 
 【输出格式要求】
 - 只输出 Markdown，不要输出 HTML
-- 第一行用一级标题 `#` 给出最简洁的结论
-- 后续用二级标题 `##` 分段：背景/分析/步骤/结论/来源（按需）
+- 用一级标题 `#` 给出准确具体但是简洁的答案
+- 后续用二级标题 `##` 分析补充
+- 结尾不需要总结
 - 列表使用 `-`，必要时用表格
 - 链接用 `[标题](URL)`，不要裸露长链接
 - 引用信息时在末尾单独列出 `## 信息来源`（只列你实际用到的）
 "#;
     
-    // 如果启用了联网搜索且有搜索结果，则更新系统提示以指导AI如何使用搜索结果
+    // 注入 Context
     if !disable_web_search && !search_results_context.is_empty() {
-        // 构造指导AI使用搜索结果的系统指令
         let system_instruction = format!(
             r#"
 {}
@@ -716,7 +731,7 @@ pub async fn send_message(
 - 如果使用了搜索结果，必须在 `## 信息来源` 中列出对应链接
 
 【重要：自动打开网站】
-- 当用户明确要打开某个具体网站/服务/官网时，在回复第一行输出：
+- 当用户明确要打开某个具体网站/服务/官网时，在回复第一行（必须是第一行）输出：
   COMMAND_OPEN_URL: https://example.com
 - 否则不要输出该格式
 
@@ -726,7 +741,6 @@ pub async fn send_message(
             formatting_instruction, search_results_context
         );
         
-        // 更新系统消息或添加新的系统消息
         let mut found_system_msg = false;
         for msg in messages.iter_mut() {
             if msg["role"] == "system" {
@@ -737,8 +751,6 @@ pub async fn send_message(
                 break;
             }
         }
-        
-        // 如果没有找到系统消息，则添加一个新的
         if !found_system_msg {
             messages.insert(0, serde_json::json!({
                 "role": "system",
@@ -746,6 +758,7 @@ pub async fn send_message(
             }));
         }
     } else {
+        // 无搜索结果时的注入
         let mut found_system_msg = false;
         for msg in messages.iter_mut() {
             if msg["role"] == "system" {
@@ -756,7 +769,6 @@ pub async fn send_message(
                 break;
             }
         }
-
         if !found_system_msg {
             messages.insert(0, serde_json::json!({
                 "role": "system",
@@ -765,15 +777,15 @@ pub async fn send_message(
         }
     }
     
-    // 构造请求体
+    // 3. 发送流式请求
+    let client = Client::new();
     let request_body = serde_json::json!({
         "model": model,
         "messages": messages,
         "temperature": temperature,
-        "stream": false
+        "stream": true
     });
     
-    // 发送请求
     let response = client
         .post(format!("{}/chat/completions", api_base.trim_end_matches('/')))
         .header("Authorization", format!("Bearer {}", api_key))
@@ -782,68 +794,50 @@ pub async fn send_message(
         .send()
         .await
         .map_err(|e| format!("Failed to send request: {}", e))?;
-    
-    // 检查响应状态
-    let status = response.status();
-    if !status.is_success() {
-        let error_text = response.text().await
-            .unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("API request failed with status {}: {}", status, error_text));
+        
+    if !response.status().is_success() {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_default();
+        let _ = app_handle.emit("ai-response-chunk", format!("Error: API returned status {}: {}", status, error_text));
+        let _ = app_handle.emit("ai-response-done", ());
+        return Err(format!("API error: {}", error_text));
     }
-    
-    // 解析响应
-    let response_json: serde_json::Value = response.json().await
-        .map_err(|e| format!("Failed to parse response: {}", e))?;
-    
-    // 提取回复内容
-    let reply_content = response_json["choices"][0]["message"]["content"]
-        .as_str()
-        .ok_or("Failed to extract reply content")?
-        .to_string();
 
-    let mut final_content = reply_content;
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
 
-    // 检查并处理 COMMAND_OPEN_URL 指令
-    if final_content.starts_with("COMMAND_OPEN_URL:") {
-        if let Some(end_of_line) = final_content.find('\n') {
-            let command_line = &final_content[..end_of_line];
-            let url = command_line.trim_start_matches("COMMAND_OPEN_URL:").trim().to_string();
-            
-            // 在后台调用 create_webview 打开窗口
-            let app_handle_clone = app_handle.clone();
-            let url_clone = url.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = create_webview(app_handle_clone, url_clone).await {
-                    eprintln!("Failed to auto-open URL: {}", e);
+    while let Some(item) = stream.next().await {
+        let chunk = item.map_err(|e| e.to_string())?;
+        let s = String::from_utf8_lossy(&chunk);
+        buffer.push_str(&s);
+
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim().to_string();
+            buffer = buffer[pos + 1..].to_string();
+
+            if line.starts_with("data: ") {
+                let data = line.trim_start_matches("data: ").trim();
+                if data == "[DONE]" {
+                    continue;
                 }
-            });
-
-            // 移除指令行，保留剩余内容
-            final_content = final_content[end_of_line..].trim_start().to_string();
-        } else {
-            // 如果只有一行指令
-            let url = final_content.trim_start_matches("COMMAND_OPEN_URL:").trim().to_string();
-            
-            let app_handle_clone = app_handle.clone();
-            let url_clone = url.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = create_webview(app_handle_clone, url_clone).await {
-                    eprintln!("Failed to auto-open URL: {}", e);
+                
+                if let Ok(json) = serde_json::from_str::<Value>(data) {
+                    if let Some(content) = json["choices"][0]["delta"]["content"].as_str() {
+                        let _ = app_handle.emit("ai-response-chunk", content);
+                    }
                 }
-            });
-             
-            final_content = String::new(); 
+            }
         }
     }
     
-    // 返回完整响应
-    let full_response = FullResponse {
-        content: final_content,
-        search_results,
-        extracted_contents: search_results_context,
-    };
-    
-    Ok(full_response)
+    // 处理 buffer 中剩余的内容 (虽然 SSE 通常以换行符结束，但以防万一)
+    if !buffer.is_empty() {
+        // 通常 SSE 最后一行也是 data: ... \n
+        // 但如果只有一半，可能就是断了。这里简单处理
+    }
+
+    let _ = app_handle.emit("ai-response-done", ());
+    Ok(())
 }
 
 // 检查字符串是否为有效URL

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, motion } from "framer-motion";
 import { 
   Search, 
@@ -43,12 +44,6 @@ interface SearchResult {
   title: string;
   url: string;
   snippet: string;
-}
-
-interface FullResponse {
-  content: string;
-  search_results: SearchResult[];
-  extracted_contents: string;
 }
 
 interface ChatConfig {
@@ -342,34 +337,84 @@ function App() {
     setSearchResults([]);
     setIsLoading(true);
 
-    try {
-      const response = await invoke("send_message", { message: messageInput }) as FullResponse;
-      
-      const assistantMessage: ChatMessage = {
-        id: Date.now().toString(),
-        role: "assistant",
-        content: response.content,
-        timestamp: Date.now(),
-      };
+    let commandProcessed = false;
+    const unlistenFns: Array<() => void> = [];
 
-      setChatMessages(prev => [...prev, assistantMessage]);
-      setSearchResults(response.search_results.filter(r => {
-        const title = r.title?.trim();
-        if (!title) return false;
-        const lowerTitle = title.toLowerCase();
-        return !["无标题", "untitled", "no title"].some(t => lowerTitle.includes(t));
-      }));
+    const cleanupListeners = () => {
+      unlistenFns.forEach(fn => fn());
+      unlistenFns.length = 0;
+    };
+
+    try {
+      const unlistenChunk = await listen<string>("ai-response-chunk", (event) => {
+        const chunk = event.payload;
+        setChatMessages(prev => {
+          const assistantIndex = prev.findIndex(m => m.role === "assistant");
+          let newContent = chunk;
+          let newMessages = [...prev];
+
+          if (assistantIndex !== -1) {
+            newContent = newMessages[assistantIndex].content + chunk;
+          }
+
+          // Check for command
+          if (!commandProcessed && newContent.startsWith("COMMAND_OPEN_URL:")) {
+            const newlineIndex = newContent.indexOf('\n');
+            if (newlineIndex !== -1) {
+              const line = newContent.substring(0, newlineIndex);
+              const url = line.replace("COMMAND_OPEN_URL:", "").trim();
+              invoke("create_webview", { url });
+              commandProcessed = true;
+              newContent = newContent.substring(newlineIndex + 1);
+            }
+          }
+
+          if (assistantIndex !== -1) {
+            newMessages[assistantIndex] = {
+              ...newMessages[assistantIndex],
+              content: newContent
+            };
+            return newMessages;
+          } else {
+            return [...prev, {
+              id: Date.now().toString(),
+              role: "assistant",
+              content: newContent,
+              timestamp: Date.now()
+            }];
+          }
+        });
+      });
+      unlistenFns.push(unlistenChunk);
+
+      const unlistenResults = await listen<SearchResult[]>("search-results", (event) => {
+        setSearchResults(event.payload.filter(r => {
+          const title = r.title?.trim();
+          if (!title) return false;
+          const lowerTitle = title.toLowerCase();
+          return !["无标题", "untitled", "no title"].some(t => lowerTitle.includes(t));
+        }));
+      });
+      unlistenFns.push(unlistenResults);
+
+      const unlistenDone = await listen("ai-response-done", () => {
+        setIsLoading(false);
+        cleanupListeners();
+      });
+      unlistenFns.push(unlistenDone);
+
+      await invoke("send_message", { message: messageInput });
+      
     } catch (error) {
       console.error("Failed to send message:", error);
+      setIsLoading(false);
       setChatMessages(prev => [...prev, {
         id: Date.now().toString(),
         role: "assistant",
         content: `Error: ${error}`,
         timestamp: Date.now(),
       }]);
-    } finally {
-      setIsLoading(false);
-      // We keep messageInput populated now, as requested
+      cleanupListeners();
     }
   };
 
