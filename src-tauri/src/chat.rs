@@ -516,20 +516,31 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{
+                // 解析完整URL，处理相对路径和协议相对路径(//)
+                let fullUrl = "";
+                try {{
+                    if (url) {{
+                        fullUrl = new URL(url.toString(), window.location.href).href;
+                    }}
+                }} catch (e) {{
+                    console.error("URL解析失败:", url, e);
+                    fullUrl = url ? url.toString() : "";
+                }}
+
                 // 在阻止默认行为前记录信息
                 window.__TAURI__.core.invoke('log_user_action', {{
                     source: '{webview_label}',
                     action: 'window_open',
                     details: {{
-                        url: url,
+                        url: fullUrl,
                         target: target,
                         features: features
                     }}
                 }});
                 
-                console.log("拦截到window.open调用:", url, target);
+                console.log("拦截到window.open调用:", fullUrl, target);
                 // 通过Tauri IPC通知后端
-                window.__TAURI__.core.invoke('handle_new_window', {{ url: url.toString() }});
+                window.__TAURI__.core.invoke('handle_new_window', {{ url: fullUrl }});
                 return null; // 阻止默认行为
             }};
             
@@ -599,17 +610,11 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
 
             // --- 通知弹窗逻辑开始 ---
             (function() {{
-                const style = document.createElement('style');
-                style.textContent = `
-                    @keyframes slideIn {{
-                        from {{ transform: translateX(120%); opacity: 0; }}
-                        to {{ transform: translateX(0); opacity: 1; }}
-                    }}
-                    @keyframes slideOut {{
-                        from {{ transform: translateX(0); opacity: 1; }}
-                        to {{ transform: translateX(120%); opacity: 0; }}
-                    }}
-                    .drift-notification {{
+                const showNotification = () => {{
+                    const notification = document.createElement('div');
+                    
+                    // 使用内联样式避免 CSP 限制
+                    notification.style.cssText = `
                         position: fixed;
                         top: 20px;
                         right: 20px;
@@ -625,77 +630,51 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         gap: 12px;
                         z-index: 2147483647;
                         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                        animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+                        transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+                        transform: translateX(120%);
+                        opacity: 0;
                         border: 1px solid rgba(255, 255, 255, 0.4);
                         color: #1f2937;
-                    }}
-                    @media (prefers-color-scheme: dark) {{
-                        .drift-notification {{
-                            background: rgba(30, 30, 30, 0.85);
-                            border: 1px solid rgba(255, 255, 255, 0.1);
-                            color: #f3f4f6;
-                        }}
-                    }}
-                    .drift-notification.hiding {{
-                        animation: slideOut 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-                    }}
-                    .drift-icon {{
-                        width: 40px;
-                        height: 40px;
-                        border-radius: 10px;
-                        object-fit: cover;
-                        flex-shrink: 0;
-                        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-                    }}
-                    .drift-content {{
-                        flex: 1;
-                        min-width: 0;
-                    }}
-                    .drift-title {{
-                        font-weight: 600;
-                        font-size: 14px;
-                        margin-bottom: 4px;
-                        line-height: 1.2;
-                    }}
-                    .drift-message {{
-                        font-size: 13px;
-                        opacity: 0.8;
-                        line-height: 1.4;
-                    }}
-                    .drift-close {{
-                        position: absolute;
-                        top: 8px;
-                        left: 8px;
-                        width: 16px;
-                        height: 16px;
-                        border-radius: 50%;
-                        background: rgba(128, 128, 128, 0.2);
-                        display: none; /* Hidden for sleekness, auto-close is enough */
-                        cursor: pointer;
-                    }}
-                `;
-                document.head.appendChild(style);
+                    `;
 
-                const notification = document.createElement('div');
-                notification.className = 'drift-notification';
-                notification.innerHTML = `
-                    <img class="drift-icon" src="data:image/png;base64,{icon_b64}" />
-                    <div class="drift-content">
-                        <div class="drift-title">Drift</div>
-                        <div class="drift-message">Opened new window for: ${{document.title || window.location.hostname}}</div>
-                    </div>
-                `;
+                    // 暗黑模式适配
+                    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {{
+                        notification.style.background = 'rgba(30, 30, 30, 0.85)';
+                        notification.style.border = '1px solid rgba(255, 255, 255, 0.1)';
+                        notification.style.color = '#f3f4f6';
+                    }}
 
-                document.body.appendChild(notification);
+                    notification.innerHTML = `
+                        <img style="width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);" src="data:image/png;base64,{icon_b64}" />
+                        <div style="flex: 1; min-width: 0;">
+                            <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; line-height: 1.2;">Drift</div>
+                            <div style="font-size: 13px; opacity: 0.8; line-height: 1.4;">Opened new window for: ${{document.title || window.location.hostname}}</div>
+                        </div>
+                    `;
 
-                // Auto remove after 4 seconds
-                setTimeout(() => {{
-                    notification.classList.add('hiding');
+                    document.body.appendChild(notification);
+
+                    // 触发滑入动画
+                    requestAnimationFrame(() => {{
+                        notification.style.transform = 'translateX(0)';
+                        notification.style.opacity = '1';
+                    }});
+
+                    // 自动消失
                     setTimeout(() => {{
-                        notification.remove();
-                        style.remove();
-                    }}, 500);
-                }}, 4000);
+                        notification.style.transform = 'translateX(120%)';
+                        notification.style.opacity = '0';
+                        setTimeout(() => {{
+                            notification.remove();
+                        }}, 500);
+                    }}, 4000);
+                }};
+
+                if (document.body) {{
+                    showNotification();
+                }} else {{
+                    document.addEventListener('DOMContentLoaded', showNotification);
+                }}
             }})();
             // --- 通知弹窗逻辑结束 ---
         }})();

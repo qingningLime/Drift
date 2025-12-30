@@ -98,6 +98,10 @@ function App() {
   const userQuery = chatMessages.find(m => m.role === "user")?.content || messageInput;
   const aiResponse = chatMessages.find(m => m.role === "assistant")?.content || "";
 
+  const [isStreaming, setIsStreaming] = useState(false);
+  const streamBuffer = useRef<string>("");
+  const isLoopRunning = useRef(false);
+
   // Handle link clicks in markdown
   useEffect(() => {
     const element = contentRef.current;
@@ -340,9 +344,72 @@ function App() {
     setChatMessages([userMessage]); // Reset chat for new search context
     setSearchResults([]);
     setIsLoading(true);
+    setIsStreaming(true);
+    streamBuffer.current = "";
 
     let commandProcessed = false;
     const unlistenFns: Array<() => void> = [];
+
+    // Smooth streaming loop
+    const startStreamingLoop = () => {
+      if (isLoopRunning.current) return;
+      isLoopRunning.current = true;
+
+      const processBuffer = () => {
+        if (!isLoopRunning.current) return;
+
+        if (streamBuffer.current.length > 0) {
+          // Dynamic speed: faster if buffer is large
+          const bufferLen = streamBuffer.current.length;
+          const chunkSize = bufferLen > 200 ? 10 : bufferLen > 50 ? 5 : bufferLen > 20 ? 2 : 1;
+          const chunk = streamBuffer.current.slice(0, chunkSize);
+          streamBuffer.current = streamBuffer.current.slice(chunkSize);
+
+          setChatMessages(prev => {
+            const assistantIndex = prev.findIndex(m => m.role === "assistant");
+            let newContent = chunk;
+            let newMessages = [...prev];
+
+            if (assistantIndex !== -1) {
+              newContent = newMessages[assistantIndex].content + chunk;
+            }
+
+            // Check for command
+            if (!commandProcessed) {
+              const match = newContent.match(/COMMAND_OPEN_URL:\s*(.*?)(?:\n|$)/);
+              if (match) {
+                const url = match[1].trim();
+                if (url && (match[0].endsWith('\n') || url.length > 5)) {
+                  invoke("create_webview", { url });
+                  commandProcessed = true;
+                }
+              }
+            }
+
+            if (assistantIndex !== -1) {
+              newMessages[assistantIndex] = {
+                ...newMessages[assistantIndex],
+                content: newContent
+              };
+              return newMessages;
+            } else {
+              return [...prev, {
+                id: Date.now().toString(),
+                role: "assistant",
+                content: newContent,
+                timestamp: Date.now()
+              }];
+            }
+          });
+        }
+
+        requestAnimationFrame(processBuffer);
+      };
+
+      requestAnimationFrame(processBuffer);
+    };
+
+    startStreamingLoop();
 
     const cleanupListeners = () => {
       unlistenFns.forEach(fn => fn());
@@ -351,43 +418,7 @@ function App() {
 
     try {
       const unlistenChunk = await listen<string>("ai-response-chunk", (event) => {
-        const chunk = event.payload;
-        setChatMessages(prev => {
-          const assistantIndex = prev.findIndex(m => m.role === "assistant");
-          let newContent = chunk;
-          let newMessages = [...prev];
-
-          if (assistantIndex !== -1) {
-            newContent = newMessages[assistantIndex].content + chunk;
-          }
-
-          // Check for command
-          if (!commandProcessed) {
-            const match = newContent.match(/COMMAND_OPEN_URL:\s*(.*?)(?:\n|$)/);
-            if (match) {
-              const url = match[1].trim();
-              if (url && (match[0].endsWith('\n') || url.length > 5)) {
-                invoke("create_webview", { url });
-                commandProcessed = true;
-              }
-            }
-          }
-
-          if (assistantIndex !== -1) {
-            newMessages[assistantIndex] = {
-              ...newMessages[assistantIndex],
-              content: newContent
-            };
-            return newMessages;
-          } else {
-            return [...prev, {
-              id: Date.now().toString(),
-              role: "assistant",
-              content: newContent,
-              timestamp: Date.now()
-            }];
-          }
-        });
+        streamBuffer.current += event.payload;
       });
       unlistenFns.push(unlistenChunk);
 
@@ -402,8 +433,18 @@ function App() {
       unlistenFns.push(unlistenResults);
 
       const unlistenDone = await listen("ai-response-done", () => {
-        setIsLoading(false);
-        cleanupListeners();
+        // Wait for buffer to clear before finishing
+        const checkBuffer = () => {
+          if (streamBuffer.current.length === 0) {
+            setIsLoading(false);
+            setIsStreaming(false);
+            isLoopRunning.current = false;
+            cleanupListeners();
+          } else {
+            requestAnimationFrame(checkBuffer);
+          }
+        };
+        checkBuffer();
       });
       unlistenFns.push(unlistenDone);
 
@@ -412,6 +453,8 @@ function App() {
     } catch (error) {
       console.error("Failed to send message:", error);
       setIsLoading(false);
+      setIsStreaming(false);
+      isLoopRunning.current = false;
       setChatMessages(prev => [...prev, {
         id: Date.now().toString(),
         role: "assistant",
@@ -993,7 +1036,12 @@ function App() {
                       ) : (
                         <div 
                           ref={contentRef}
-                          dangerouslySetInnerHTML={{ __html: marked.parse(unwrapMarkdownCodeFence(removeCommandLines(aiResponse))) as string }} 
+                          dangerouslySetInnerHTML={{ 
+                            __html: marked.parse(
+                              unwrapMarkdownCodeFence(removeCommandLines(aiResponse)) + 
+                              (isStreaming ? ' <span class="animate-pulse font-bold text-primary inline-block w-2 h-5 align-middle bg-primary ml-1"></span>' : '')
+                            ) as string 
+                          }} 
                         />
                       )}
                     </CardContent>
