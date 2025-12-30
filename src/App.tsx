@@ -670,7 +670,7 @@ function App() {
                   </div>
                   
                   <Card className="border-0 bg-transparent shadow-none">
-                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold">
                       {isLoading && !aiResponse ? (
                         <div className="flex flex-col gap-4">
                           <div className="flex items-center gap-2 text-muted-foreground">
