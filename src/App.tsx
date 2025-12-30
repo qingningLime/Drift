@@ -611,117 +611,59 @@ function App() {
                       </div>
                     )}
 
-                    {welcomeStep === 1 && (
-                      <div className="space-y-4">
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">API Base URL</label>
-                          <Input
-                            value={config.apiBase}
-                            onChange={(e) => setConfig({ ...config, apiBase: e.target.value })}
-                            placeholder="https://api.openai.com/v1"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">API Key</label>
-                          <Input
-                            type="password"
-                            value={config.apiKey}
-                            onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
-                            placeholder="sk-..."
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">Model</label>
-                          <Input
-                            value={config.model}
-                            onChange={(e) => setConfig({ ...config, model: e.target.value })}
-                            placeholder="gpt-4o-mini / gpt-3.5-turbo"
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-3 pt-2">
-                          <Button
-                            variant="ghost"
-                            className="rounded-xl"
-                            onClick={() => setShowSettings(true)}
-                          >
-                            Advanced Settings
-                          </Button>
-                          <Button
-                            className="rounded-xl"
-                            disabled={welcomeBusy || !config.apiKey.trim()}
-                            onClick={async () => {
-                              setWelcomeBusy(true);
-                              setWelcomeError(null);
-                              try {
-                                await invoke("save_config", { config });
-                                await loadConfig();
-                                setWelcomeStep(2);
-                              } catch (e) {
-                                setWelcomeError(String(e));
-                              } finally {
-                                setWelcomeBusy(false);
-                              }
-                            }}
-                          >
-                            Continue
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
-                    {welcomeStep === 2 && (
-                      <div className="space-y-4">
-                        <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
-                          在其他浏览器里复制 Cookie（请求头里的 `Cookie:` 或开发者工具里的 cookie 列表），粘贴到这里即可。仅能写入普通 cookie，HttpOnly 无法通过前端注入。
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">Domain</label>
-                          <Input
-                            value={cookieImportDomain}
-                            onChange={(e) => setCookieImportDomain(e.target.value)}
-                            placeholder="example.com"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">Cookie</label>
-                          <textarea
-                            value={cookieImportValue}
-                            onChange={(e) => setCookieImportValue(e.target.value)}
-                            placeholder="name=value; other=value2"
-                            className="w-full min-h-[120px] rounded-2xl border border-white/10 bg-background/50 px-3 py-2 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none backdrop-blur-sm transition-all duration-200"
-                          />
-                        </div>
-                        {cookieImports.length > 0 && (
-                          <div className="flex flex-wrap gap-2 pt-2">
-                            {cookieImports.slice(0, 6).map((c) => (
-                              <span key={c.domain} className="text-xs px-3 py-1 rounded-full bg-muted/30 border border-white/10">
-                                {c.domain}
-                              </span>
-                            ))}
+                    <AnimatePresence mode="wait">
+                      {welcomeStep === 1 && (
+                        <motion.div
+                          key="step1"
+                          initial={{ opacity: 0, x: 20 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -20 }}
+                          transition={{ duration: 0.3 }}
+                          className="space-y-4"
+                        >
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">API Base URL</label>
+                            <Input
+                              value={config.apiBase}
+                              onChange={(e) => setConfig({ ...config, apiBase: e.target.value })}
+                              placeholder="https://api.openai.com/v1"
+                            />
                           </div>
-                        )}
-                        <div className="flex items-center justify-between gap-3 pt-2">
-                          <Button
-                            variant="ghost"
-                            className="rounded-xl"
-                            onClick={() => setWelcomeStep(3)}
-                          >
-                            Skip
-                          </Button>
-                          <div className="flex items-center gap-2">
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">API Key</label>
+                            <Input
+                              type="password"
+                              value={config.apiKey}
+                              onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
+                              placeholder="sk-..."
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">Model</label>
+                            <Input
+                              value={config.model}
+                              onChange={(e) => setConfig({ ...config, model: e.target.value })}
+                              placeholder="gpt-4o-mini / gpt-3.5-turbo"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-3 pt-2">
                             <Button
-                              variant="outline"
+                              variant="ghost"
                               className="rounded-xl"
-                              disabled={welcomeBusy || !cookieImportDomain.trim() || !cookieImportValue.trim()}
+                              onClick={() => setShowSettings(true)}
+                            >
+                              Advanced Settings
+                            </Button>
+                            <Button
+                              className="rounded-xl"
+                              disabled={welcomeBusy || !config.apiKey.trim()}
                               onClick={async () => {
                                 setWelcomeBusy(true);
                                 setWelcomeError(null);
                                 try {
-                                  await invoke("save_cookie_import", { domain: cookieImportDomain.trim(), cookie: cookieImportValue.trim() });
-                                  const imports = await invoke("load_cookie_imports") as CookieImport[];
-                                  setCookieImports(imports);
-                                  setCookieImportDomain("");
-                                  setCookieImportValue("");
+                                  await invoke("save_config", { config });
+                                  await loadConfig();
+                                  setWelcomeStep(2);
                                 } catch (e) {
                                   setWelcomeError(String(e));
                                 } finally {
@@ -729,39 +671,120 @@ function App() {
                                 }
                               }}
                             >
-                              Import
-                            </Button>
-                            <Button
-                              className="rounded-xl"
-                              onClick={() => setWelcomeStep(3)}
-                            >
                               Continue
                             </Button>
                           </div>
-                        </div>
-                      </div>
-                    )}
+                        </motion.div>
+                      )}
 
-                    {welcomeStep === 3 && (
-                      <div className="space-y-6">
-                        <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-4 text-sm text-muted-foreground">
-                          你可以随时在右上角 Settings 里修改 API、导入 Cookie 或抹除所有记忆。
-                        </div>
-                        <div className="flex items-center justify-between gap-3">
-                          <Button variant="ghost" className="rounded-xl" onClick={() => setWelcomeStep(2)}>Back</Button>
-                          <Button
-                            className="rounded-xl"
-                            onClick={() => {
-                              setShowWelcome(false);
-                              setWelcomeError(null);
-                              setWelcomeBusy(false);
-                            }}
-                          >
-                            Start
-                          </Button>
-                        </div>
-                      </div>
-                    )}
+                      {welcomeStep === 2 && (
+                        <motion.div
+                          key="step2"
+                          initial={{ opacity: 0, x: 20 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -20 }}
+                          transition={{ duration: 0.3 }}
+                          className="space-y-4"
+                        >
+                          <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+                            在其他浏览器里复制 Cookie（请求头里的 `Cookie:` 或开发者工具里的 cookie 列表），粘贴到这里即可。仅能写入普通 cookie，HttpOnly 无法通过前端注入。
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">Domain</label>
+                            <Input
+                              value={cookieImportDomain}
+                              onChange={(e) => setCookieImportDomain(e.target.value)}
+                              placeholder="example.com"
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">Cookie</label>
+                            <textarea
+                              value={cookieImportValue}
+                              onChange={(e) => setCookieImportValue(e.target.value)}
+                              placeholder="name=value; other=value2"
+                              className="w-full min-h-[120px] rounded-2xl border border-white/10 bg-background/50 px-3 py-2 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none backdrop-blur-sm transition-all duration-200"
+                            />
+                          </div>
+                          {cookieImports.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-2">
+                              {cookieImports.slice(0, 6).map((c) => (
+                                <span key={c.domain} className="text-xs px-3 py-1 rounded-full bg-muted/30 border border-white/10">
+                                  {c.domain}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between gap-3 pt-2">
+                            <Button
+                              variant="ghost"
+                              className="rounded-xl"
+                              onClick={() => setWelcomeStep(3)}
+                            >
+                              Skip
+                            </Button>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="outline"
+                                className="rounded-xl"
+                                disabled={welcomeBusy || !cookieImportDomain.trim() || !cookieImportValue.trim()}
+                                onClick={async () => {
+                                  setWelcomeBusy(true);
+                                  setWelcomeError(null);
+                                  try {
+                                    await invoke("save_cookie_import", { domain: cookieImportDomain.trim(), cookie: cookieImportValue.trim() });
+                                    const imports = await invoke("load_cookie_imports") as CookieImport[];
+                                    setCookieImports(imports);
+                                    setCookieImportDomain("");
+                                    setCookieImportValue("");
+                                  } catch (e) {
+                                    setWelcomeError(String(e));
+                                  } finally {
+                                    setWelcomeBusy(false);
+                                  }
+                                }}
+                              >
+                                Import
+                              </Button>
+                              <Button
+                                className="rounded-xl"
+                                onClick={() => setWelcomeStep(3)}
+                              >
+                                Continue
+                              </Button>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+
+                      {welcomeStep === 3 && (
+                        <motion.div
+                          key="step3"
+                          initial={{ opacity: 0, x: 20 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -20 }}
+                          transition={{ duration: 0.3 }}
+                          className="space-y-6"
+                        >
+                          <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-4 text-sm text-muted-foreground">
+                            你可以随时在右上角 Settings 里修改 API、导入 Cookie 或抹除所有记忆。
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <Button variant="ghost" className="rounded-xl" onClick={() => setWelcomeStep(2)}>Back</Button>
+                            <Button
+                              className="rounded-xl"
+                              onClick={() => {
+                                setShowWelcome(false);
+                                setWelcomeError(null);
+                                setWelcomeBusy(false);
+                              }}
+                            >
+                              Start
+                            </Button>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </CardContent>
                 </Card>
               </div>
