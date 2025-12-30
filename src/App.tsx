@@ -261,6 +261,10 @@ function App() {
     return match ? match[1].trim() : text;
   };
 
+  const removeCommandLines = (text: string) => {
+    return text.replace(/COMMAND_OPEN_URL:.*(?:\n|$)/g, '').trim();
+  };
+
   const getOpenableUrl = (input: string): string | null => {
     const raw = input.trim();
     if (!raw) return null;
@@ -358,14 +362,14 @@ function App() {
           }
 
           // Check for command
-          if (!commandProcessed && newContent.startsWith("COMMAND_OPEN_URL:")) {
-            const newlineIndex = newContent.indexOf('\n');
-            if (newlineIndex !== -1) {
-              const line = newContent.substring(0, newlineIndex);
-              const url = line.replace("COMMAND_OPEN_URL:", "").trim();
-              invoke("create_webview", { url });
-              commandProcessed = true;
-              newContent = newContent.substring(newlineIndex + 1);
+          if (!commandProcessed) {
+            const match = newContent.match(/COMMAND_OPEN_URL:\s*(.*?)(?:\n|$)/);
+            if (match) {
+              const url = match[1].trim();
+              if (url && (match[0].endsWith('\n') || url.length > 5)) {
+                invoke("create_webview", { url });
+                commandProcessed = true;
+              }
             }
           }
 
@@ -989,7 +993,7 @@ function App() {
                       ) : (
                         <div 
                           ref={contentRef}
-                          dangerouslySetInnerHTML={{ __html: marked.parse(unwrapMarkdownCodeFence(aiResponse)) as string }} 
+                          dangerouslySetInnerHTML={{ __html: marked.parse(unwrapMarkdownCodeFence(removeCommandLines(aiResponse))) as string }} 
                         />
                       )}
                     </CardContent>
