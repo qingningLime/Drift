@@ -444,9 +444,31 @@ pub async fn log_user_action(source: String, action: String, details: serde_json
 
 // 处理新窗口请求的命令
 #[tauri::command]
-pub async fn handle_new_window(app_handle: tauri::AppHandle, url: String) -> Result<String, String> {
-    println!("处理新窗口请求: {}", url);
-    create_webview(app_handle, url).await
+pub async fn handle_new_window(app_handle: tauri::AppHandle, url: String, base_url: Option<String>) -> Result<String, String> {
+    println!("处理新窗口请求: {} (base: {:?})", url, base_url);
+    
+    // 尝试解析 URL
+    let resolved_url = match url::Url::parse(&url) {
+        Ok(u) => u.to_string(),
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            // 如果是相对路径，尝试结合 base_url 解析
+            if let Some(base) = base_url {
+                match url::Url::parse(&base) {
+                    Ok(base_u) => match base_u.join(&url) {
+                        Ok(u) => u.to_string(),
+                        Err(e) => return Err(format!("Failed to resolve relative URL: {}", e)),
+                    },
+                    Err(e) => return Err(format!("Invalid base URL: {}", e)),
+                }
+            } else {
+                return Err("Relative URL provided without base URL".to_string());
+            }
+        },
+        Err(e) => return Err(format!("Invalid URL: {}", e)),
+    };
+
+    println!("解析后的 URL: {}", resolved_url);
+    create_webview(app_handle, resolved_url).await
 }
 
 // 创建WebView的命令 - 核心实现
@@ -516,31 +538,23 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{
-                // 解析完整URL，处理相对路径和协议相对路径(//)
-                let fullUrl = "";
-                try {{
-                    if (url) {{
-                        fullUrl = new URL(url.toString(), window.location.href).href;
-                    }}
-                }} catch (e) {{
-                    console.error("URL解析失败:", url, e);
-                    fullUrl = url ? url.toString() : "";
-                }}
-
                 // 在阻止默认行为前记录信息
                 window.__TAURI__.core.invoke('log_user_action', {{
                     source: '{webview_label}',
                     action: 'window_open',
                     details: {{
-                        url: fullUrl,
+                        url: url ? url.toString() : "",
                         target: target,
                         features: features
                     }}
                 }});
                 
-                console.log("拦截到window.open调用:", fullUrl, target);
-                // 通过Tauri IPC通知后端
-                window.__TAURI__.core.invoke('handle_new_window', {{ url: fullUrl }});
+                console.log("拦截到window.open调用:", url, target);
+                // 通过Tauri IPC通知后端，并传递当前页面URL作为base_url
+                window.__TAURI__.core.invoke('handle_new_window', {{ 
+                    url: url ? url.toString() : "",
+                    baseUrl: window.location.href 
+                }});
                 return null; // 阻止默认行为
             }};
             
@@ -563,7 +577,10 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     if (link.target === '_blank') {{
                         e.preventDefault();
                         console.log("拦截到新窗口链接点击:", link.href);
-                        window.__TAURI__.core.invoke('handle_new_window', {{ url: link.href }});
+                        window.__TAURI__.core.invoke('handle_new_window', {{ 
+                            url: link.href,
+                            baseUrl: window.location.href 
+                        }});
                     }}
                 }}
             }}, true); // 使用捕获阶段确保在默认行为前捕获
@@ -602,7 +619,10 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     const params = new URLSearchParams(formData).toString();
                     const action = e.target.action || window.location.href;
                     const url = action + (params ? (action.includes('?') ? '&' : '?') + params : '');
-                    window.__TAURI__.core.invoke('handle_new_window', {{ url }});
+                    window.__TAURI__.core.invoke('handle_new_window', {{ 
+                        url: url,
+                        baseUrl: window.location.href 
+                    }});
                 }}
             }});
             
