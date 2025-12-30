@@ -12,6 +12,7 @@ pub fn run() {
             chat::load_config,
             chat::save_cookie_import,
             chat::load_cookie_imports,
+            chat::send_webview_chat_message,
             chat::import_cookies_from_text,
             chat::wipe_all_memory,
             chat::send_message,

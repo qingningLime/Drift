@@ -8,9 +8,10 @@ use std::sync::Arc;
 use reqwest::Client;
 use scraper::{Html, Selector};
 use url::Url;
-use tauri::{WebviewWindowBuilder, WebviewUrl, Emitter};
+use tauri::{WebviewWindowBuilder, WebviewUrl, Emitter, Window};
 use tauri::Manager;
 use std::time::SystemTime;
+use std::io::Write;
 use futures_util::StreamExt;
 use base64::prelude::*;
 
@@ -471,6 +472,99 @@ pub async fn handle_new_window(app_handle: tauri::AppHandle, url: String, base_u
     create_webview(app_handle, resolved_url).await
 }
 
+// 发送 Webview 内的 AI 对话消息
+#[tauri::command]
+pub async fn send_webview_chat_message(
+    window: Window,
+    state: tauri::State<'_, AppState>,
+    message: String,
+    context: String,
+) -> Result<(), String> {
+    let (api_key, api_base, model, temperature, system_prompt) = {
+        let chat_state = state.chat.lock().await;
+        let config = &chat_state.config;
+        if config.api_key.is_empty() {
+            return Err("API key is not configured".to_string());
+        }
+        (config.api_key.clone(), config.api_base.clone(), 
+         config.model.clone(), config.temperature, 
+         config.system_prompt.clone())
+    };
+
+    tauri::async_runtime::spawn(async move {
+        // 构建提示词
+        let mut messages = vec![];
+        let mut full_system_prompt = system_prompt.clone();
+        if full_system_prompt.is_empty() {
+            full_system_prompt = "You are a helpful AI assistant embedded in a web browser.".to_string();
+        }
+        
+        full_system_prompt.push_str("\n\nHere is the content of the current webpage the user is viewing. Use this context to answer the user's questions:\n\n");
+        full_system_prompt.push_str(&context);
+        
+        messages.push(serde_json::json!({
+            "role": "system",
+            "content": full_system_prompt
+        }));
+        
+        messages.push(serde_json::json!({
+            "role": "user",
+            "content": message
+        }));
+
+        println!("\n[Webview AI] 开始生成回复...");
+        let client = Client::new();
+        let request_body = serde_json::json!({
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": true
+        });
+
+        match client
+            .post(format!("{}/chat/completions", api_base.trim_end_matches('/')))
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json")
+            .json(&request_body)
+            .send()
+            .await 
+        {
+            Ok(response) => {
+                if !response.status().is_success() {
+                    let _ = window.emit("webview-ai-chunk", format!("Error: API returned status {}", response.status()));
+                } else {
+                    let mut stream = response.bytes_stream();
+                    while let Some(item) = stream.next().await {
+                        if let Ok(chunk) = item {
+                            let s = String::from_utf8_lossy(&chunk);
+                            for line in s.lines() {
+                                if line.starts_with("data: ") {
+                                    let data = line.trim_start_matches("data: ").trim();
+                                    if data == "[DONE]" { continue; }
+                                    if let Ok(json) = serde_json::from_str::<Value>(data) {
+                                        if let Some(content) = json["choices"][0]["delta"]["content"].as_str() {
+                                            print!("{}", content);
+                                            let _ = std::io::stdout().flush();
+                                            let _ = window.emit("webview-ai-chunk", content);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = window.emit("webview-ai-chunk", format!("Error sending request: {}", e));
+            }
+        }
+        println!("\n[Webview AI] 回复结束\n");
+        let _ = window.emit("webview-ai-done", ());
+    });
+
+    Ok(())
+}
+
 // 创建WebView的命令 - 核心实现
 #[tauri::command]
 pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result<String, String> {
@@ -630,71 +724,340 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
 
             // --- 通知弹窗逻辑开始 ---
             (function() {{
-                const showNotification = () => {{
-                    const notification = document.createElement('div');
-                    
-                    // 使用内联样式避免 CSP 限制
-                    notification.style.cssText = `
-                        position: fixed;
-                        top: 20px;
-                        right: 20px;
-                        width: 320px;
-                        background: rgba(255, 255, 255, 0.85);
-                        backdrop-filter: blur(12px);
-                        -webkit-backdrop-filter: blur(12px);
-                        border-radius: 12px;
-                        padding: 16px;
-                        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.04);
-                        display: flex;
-                        align-items: flex-start;
-                        gap: 12px;
-                        z-index: 2147483647;
-                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                        transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-                        transform: translateX(120%);
-                        opacity: 0;
-                        border: 1px solid rgba(255, 255, 255, 0.4);
-                        color: #1f2937;
+                // 创建样式
+                const styleId = 'drift-webview-styles';
+                if (!document.getElementById(styleId)) {{
+                    const style = document.createElement('style');
+                    style.id = styleId;
+                    style.textContent = `
+                        .drift-widget-container * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+                        .drift-widget-container {{ position: fixed; top: 20px; right: 20px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }}
+                        
+                        /* Notification Card */
+                        .drift-notification {{
+                            pointer-events: auto;
+                            width: 320px;
+                            background: rgba(255, 255, 255, 0.85);
+                            backdrop-filter: blur(20px);
+                            -webkit-backdrop-filter: blur(20px);
+                            border-radius: 16px;
+                            padding: 16px;
+                            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04);
+                            display: flex;
+                            align-items: center;
+                            gap: 12px;
+                            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+                            transform: translateX(120%);
+                            opacity: 0;
+                            border: 1px solid rgba(255, 255, 255, 0.6);
+                            cursor: pointer;
+                            position: relative;
+                            overflow: hidden;
+                        }}
+                        .drift-notification:hover {{
+                            transform: scale(1.02) translateX(0) !important;
+                            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+                            border-color: rgba(255, 255, 255, 0.9);
+                        }}
+                        .drift-notification::before {{
+                            content: '';
+                            position: absolute;
+                            inset: 0;
+                            background: linear-gradient(120deg, rgba(255,255,255,0) 30%, rgba(255,255,255,0.4) 50%, rgba(255,255,255,0) 70%);
+                            transform: skewX(-20deg) translateX(-150%);
+                            transition: transform 1s;
+                        }}
+                        .drift-notification:hover::before {{
+                            transform: skewX(-20deg) translateX(150%);
+                            transition: transform 1.5s;
+                        }}
+                        
+                        /* Chat Interface */
+                        .drift-chat-interface {{
+                            pointer-events: auto;
+                            width: 380px;
+                            height: 600px;
+                            background: rgba(255, 255, 255, 0.95);
+                            backdrop-filter: blur(30px);
+                            -webkit-backdrop-filter: blur(30px);
+                            border-radius: 20px;
+                            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+                            display: flex;
+                            flex-direction: column;
+                            transform: translateX(120%);
+                            opacity: 0;
+                            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+                            border: 1px solid rgba(255, 255, 255, 0.5);
+                            position: absolute;
+                            top: 0;
+                            right: 0;
+                            overflow: hidden;
+                        }}
+                        .drift-chat-header {{
+                            padding: 16px 20px;
+                            border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+                            display: flex;
+                            justify-content: space-between;
+                            align-items: center;
+                            background: rgba(255, 255, 255, 0.5);
+                        }}
+                        .drift-chat-title {{ font-weight: 600; font-size: 16px; color: #111; }}
+                        .drift-close-btn {{ 
+                            cursor: pointer; padding: 4px; border-radius: 50%; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+                            transition: background 0.2s; color: #666;
+                        }}
+                        .drift-close-btn:hover {{ background: rgba(0,0,0,0.05); color: #000; }}
+                        
+                        .drift-chat-messages {{
+                            flex: 1;
+                            overflow-y: auto;
+                            padding: 20px;
+                            display: flex;
+                            flex-direction: column;
+                            gap: 16px;
+                            scroll-behavior: smooth;
+                        }}
+                        .drift-message {{
+                            max-width: 85%;
+                            padding: 10px 14px;
+                            border-radius: 12px;
+                            font-size: 14px;
+                            line-height: 1.5;
+                            word-wrap: break-word;
+                        }}
+                        .drift-message.user {{
+                            align-self: flex-end;
+                            background: #007AFF;
+                            color: white;
+                            border-bottom-right-radius: 4px;
+                        }}
+                        .drift-message.assistant {{
+                            align-self: flex-start;
+                            background: rgba(0, 0, 0, 0.05);
+                            color: #111;
+                            border-bottom-left-radius: 4px;
+                        }}
+                        
+                        .drift-chat-input-area {{
+                            padding: 16px;
+                            border-top: 1px solid rgba(0, 0, 0, 0.05);
+                            background: rgba(255, 255, 255, 0.8);
+                        }}
+                        .drift-chat-input {{
+                            width: 100%;
+                            padding: 10px 14px;
+                            border-radius: 20px;
+                            border: 1px solid rgba(0, 0, 0, 0.1);
+                            background: rgba(255, 255, 255, 0.5);
+                            outline: none;
+                            font-size: 14px;
+                            transition: all 0.2s;
+                            resize: none;
+                            height: 44px;
+                            line-height: 22px;
+                        }}
+                        .drift-chat-input:focus {{
+                            border-color: #007AFF;
+                            background: white;
+                            box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.1);
+                        }}
+                        
+                        /* Minimized Handle */
+                        .drift-minimized-handle {{
+                            pointer-events: auto;
+                            position: absolute;
+                            top: 10px;
+                            right: 0;
+                            width: 8px;
+                            height: 40px;
+                            background: rgba(100, 100, 100, 0.2);
+                            border-top-left-radius: 4px;
+                            border-bottom-left-radius: 4px;
+                            cursor: pointer;
+                            transition: all 0.3s;
+                            backdrop-filter: blur(4px);
+                        }}
+                        .drift-minimized-handle:hover {{
+                            width: 12px;
+                            background: rgba(0, 122, 255, 0.6);
+                            box-shadow: 0 0 10px rgba(0, 122, 255, 0.4);
+                        }}
+
+                        /* Dark Mode */
+                        @media (prefers-color-scheme: dark) {{
+                            .drift-notification {{ background: rgba(30, 30, 30, 0.85); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                            .drift-chat-interface {{ background: rgba(30, 30, 30, 0.95); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                            .drift-chat-header {{ background: rgba(30, 30, 30, 0.5); border-bottom-color: rgba(255, 255, 255, 0.1); }}
+                            .drift-chat-title {{ color: #f3f4f6; }}
+                            .drift-close-btn {{ color: #aaa; }}
+                            .drift-close-btn:hover {{ background: rgba(255,255,255,0.1); color: #fff; }}
+                            .drift-message.assistant {{ background: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                            .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.8); border-top-color: rgba(255, 255, 255, 0.1); }}
+                            .drift-chat-input {{ background: rgba(0, 0, 0, 0.2); border-color: rgba(255, 255, 255, 0.1); color: white; }}
+                            .drift-chat-input:focus {{ background: rgba(0, 0, 0, 0.4); }}
+                        }}
                     `;
+                    document.head.appendChild(style);
+                }}
 
-                    // 暗黑模式适配
-                    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {{
-                        notification.style.background = 'rgba(30, 30, 30, 0.85)';
-                        notification.style.border = '1px solid rgba(255, 255, 255, 0.1)';
-                        notification.style.color = '#f3f4f6';
-                    }}
+                // 避免重复注入
+                if (document.getElementById('drift-widget-root')) return;
 
-                    notification.innerHTML = `
-                        <img style="width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);" src="data:image/png;base64,{icon_b64}" />
-                        <div style="flex: 1; min-width: 0;">
-                            <div style="font-weight: 600; font-size: 14px; margin-bottom: 4px; line-height: 1.2;">Drift</div>
-                            <div style="font-size: 13px; opacity: 0.8; line-height: 1.4;">Opened new window for: ${{document.title || window.location.hostname}}</div>
+                const root = document.createElement('div');
+                root.id = 'drift-widget-root';
+                root.className = 'drift-widget-container';
+                document.body.appendChild(root);
+
+                // --- Notification UI ---
+                const notification = document.createElement('div');
+                notification.className = 'drift-notification';
+                notification.innerHTML = `
+                    <img style="width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);" src="data:image/png;base64,{icon_b64}" />
+                    <div style="flex: 1; min-width: 0;">
+                        <div style="font-weight: 600; font-size: 14px; margin-bottom: 2px; line-height: 1.2;">Drift AI</div>
+                        <div style="font-size: 13px; opacity: 0.8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;">
+                            Opened: ${{document.title || window.location.hostname}}
                         </div>
-                    `;
+                    </div>
+                    <div style="font-size: 11px; opacity: 0.5; white-space: nowrap; margin-left: 8px;">Click to Chat</div>
+                `;
+                root.appendChild(notification);
 
-                    document.body.appendChild(notification);
+                // --- Chat Interface UI ---
+                const chatInterface = document.createElement('div');
+                chatInterface.className = 'drift-chat-interface';
+                chatInterface.innerHTML = `
+                    <div class="drift-chat-header">
+                        <div class="drift-chat-title">Drift AI</div>
+                        <div class="drift-close-btn">×</div>
+                    </div>
+                    <div class="drift-chat-messages">
+                        <div class="drift-message assistant">
+                            Hi! I'm reading this page with you. Ask me anything about it.
+                        </div>
+                    </div>
+                    <div class="drift-chat-input-area">
+                        <textarea class="drift-chat-input" placeholder="Ask about this page..."></textarea>
+                    </div>
+                `;
+                root.appendChild(chatInterface);
 
-                    // 触发滑入动画
-                    requestAnimationFrame(() => {{
-                        notification.style.transform = 'translateX(0)';
-                        notification.style.opacity = '1';
-                    }});
+                // --- Minimized Handle ---
+                const handle = document.createElement('div');
+                handle.className = 'drift-minimized-handle';
+                root.appendChild(handle);
 
-                    // 自动消失
-                    setTimeout(() => {{
-                        notification.style.transform = 'translateX(120%)';
-                        notification.style.opacity = '0';
-                        setTimeout(() => {{
-                            notification.remove();
-                        }}, 500);
-                    }}, 4000);
+                // --- Logic ---
+                let isHovered = false;
+                let autoHideTimer;
+                const messagesContainer = chatInterface.querySelector('.drift-chat-messages');
+                const input = chatInterface.querySelector('.drift-chat-input');
+                const closeBtn = chatInterface.querySelector('.drift-chat-header .drift-close-btn');
+
+                // 显示通知
+                requestAnimationFrame(() => {{
+                    notification.style.transform = 'translateX(0)';
+                    notification.style.opacity = '1';
+                }});
+
+                const startAutoHide = () => {{
+                    clearTimeout(autoHideTimer);
+                    autoHideTimer = setTimeout(() => {{
+                        if (!isHovered && chatInterface.style.opacity !== '1') {{
+                            notification.style.transform = 'translateX(120%)';
+                            notification.style.opacity = '0';
+                        }}
+                    }}, 5000);
                 }};
 
-                if (document.body) {{
-                    showNotification();
-                }} else {{
-                    document.addEventListener('DOMContentLoaded', showNotification);
-                }}
+                startAutoHide();
+
+                notification.addEventListener('mouseenter', () => {{ isHovered = true; clearTimeout(autoHideTimer); }});
+                notification.addEventListener('mouseleave', () => {{ isHovered = false; startAutoHide(); }});
+
+                // 打开聊天
+                const openChat = () => {{
+                    notification.style.transform = 'translateX(120%)';
+                    notification.style.opacity = '0';
+                    
+                    chatInterface.style.display = 'flex';
+                    // Force reflow
+                    chatInterface.offsetHeight; 
+                    chatInterface.style.transform = 'translateX(0)';
+                    chatInterface.style.opacity = '1';
+                    
+                    setTimeout(() => input.focus(), 300);
+                }};
+
+                notification.addEventListener('click', openChat);
+                handle.addEventListener('click', openChat);
+                handle.addEventListener('mouseenter', () => {{
+                     if (chatInterface.style.opacity !== '1') {{
+                        notification.style.transform = 'translateX(0)';
+                        notification.style.opacity = '1';
+                        startAutoHide();
+                     }}
+                }});
+
+                // 关闭聊天
+                closeBtn.addEventListener('click', () => {{
+                    chatInterface.style.transform = 'translateX(120%)';
+                    chatInterface.style.opacity = '0';
+                    setTimeout(() => {{
+                        // chatInterface.style.display = 'none'; // Keep it to allow transition out
+                    }}, 500);
+                }});
+
+                // 发送消息逻辑
+                let currentAssistantMessage = null;
+                
+                const appendMessage = (role, text) => {{
+                    const div = document.createElement('div');
+                    div.className = `drift-message ${{role}}`;
+                    div.textContent = text;
+                    messagesContainer.appendChild(div);
+                    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+                    return div;
+                }};
+
+                input.addEventListener('keydown', (e) => {{
+                    if (e.key === 'Enter' && !e.shiftKey) {{
+                        e.preventDefault();
+                        const text = input.value.trim();
+                        if (!text) return;
+
+                        appendMessage('user', text);
+                        input.value = '';
+                        
+                        // 准备 AI 回复容器
+                        currentAssistantMessage = appendMessage('assistant', 'Thinking...');
+                        
+                        // 获取页面内容上下文
+                        const pageContext = document.body.innerText.substring(0, 10000); // 限制上下文长度
+
+                        // 调用后端
+                        window.__TAURI__.core.invoke('send_webview_chat_message', {{
+                            message: text,
+                            context: pageContext
+                        }});
+                    }}
+                }});
+
+                // 监听后端流式回复
+                window.__TAURI__.event.listen('webview-ai-chunk', (event) => {{
+                    if (currentAssistantMessage) {{
+                        if (currentAssistantMessage.textContent === 'Thinking...') {{
+                            currentAssistantMessage.textContent = '';
+                        }}
+                        currentAssistantMessage.textContent += event.payload;
+                        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+                    }}
+                }});
+
+                window.__TAURI__.event.listen('webview-ai-done', () => {{
+                    currentAssistantMessage = null;
+                }});
+
             }})();
             // --- 通知弹窗逻辑结束 ---
         }})();
@@ -799,6 +1162,12 @@ async fn process_chat_stream(
                 // 发送搜索结果给前端
                 let _ = app_handle.emit("search-results", &results);
                 
+                println!("\n=== 搜索结果 ===");
+                for (i, res) in results.iter().enumerate() {
+                    println!("{}. {} ({})", i + 1, res.title, res.url);
+                }
+                println!("==================\n");
+
                 // 提取内容
                 let detailed_content = extract_content_from_search_results(&results).await;
                 search_results_context.push_str(&detailed_content);
@@ -835,7 +1204,7 @@ async fn process_chat_stream(
 - 如果使用了搜索结果，必须在 `## 信息来源` 中列出对应链接
 
 【重要：自动打开网站】
-- 当用户明确要打开某个具体网站/服务/官网时，在回复第一行（必须是第一行）输出：
+- 当用户明确搜索某个具体网站/服务/官网（比如说某某官网）时，在回复第一行（必须是第一行）输出：
   COMMAND_OPEN_URL: https://example.com
 - 否则不要输出该格式
 
@@ -907,6 +1276,7 @@ async fn process_chat_stream(
         return Err(format!("API error: {}", error_text));
     }
 
+    println!("\n=== AI 回复开始 ===");
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
 
@@ -927,6 +1297,8 @@ async fn process_chat_stream(
                 
                 if let Ok(json) = serde_json::from_str::<Value>(data) {
                     if let Some(content) = json["choices"][0]["delta"]["content"].as_str() {
+                        print!("{}", content);
+                        let _ = std::io::stdout().flush();
                         let _ = app_handle.emit("ai-response-chunk", content);
                     }
                 }
@@ -940,6 +1312,7 @@ async fn process_chat_stream(
         // 但如果只有一半，可能就是断了。这里简单处理
     }
 
+    println!("\n=== AI 回复结束 ===\n");
     let _ = app_handle.emit("ai-response-done", ());
     Ok(())
 }

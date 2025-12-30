@@ -379,8 +379,13 @@ function App() {
               const match = newContent.match(/COMMAND_OPEN_URL:\s*(.*?)(?:\n|$)/);
               if (match) {
                 const url = match[1].trim();
-                if (url && (match[0].endsWith('\n') || url.length > 5)) {
-                  invoke("create_webview", { url });
+                // Only execute if we have a complete line (newline) or if it's a very long url that likely finished but no newline yet (fallback, but risky)
+                // Actually, for safety, let's strictly require newline or ensure it looks like a full URL
+                if (url && match[0].includes('\n')) {
+                  console.log("Auto-opening URL from command:", url);
+                  invoke("create_webview", { url }).catch(err => {
+                    console.error("Failed to auto-open URL:", err);
+                  });
                   commandProcessed = true;
                 }
               }
