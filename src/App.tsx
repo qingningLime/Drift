@@ -928,7 +928,7 @@ function App() {
                   </div>
                   
                   <Card className="border-0 bg-transparent shadow-none">
-                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold prose-a:text-blue-600 dark:prose-a:text-blue-400 prose-a:no-underline hover:prose-a:underline">
                       {isLoading && !aiResponse ? (
                         <div className="flex flex-col gap-4">
                           <div className="flex items-center gap-2 text-muted-foreground">
@@ -1066,50 +1066,67 @@ function App() {
                       Save Changes
                     </Button>
 
-                    <div className="pt-2">
-                      {!wipeConfirm ? (
-                        <Button
-                          className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                          disabled={wipeBusy}
-                          onClick={() => setWipeConfirm(true)}
-                        >
-                          抹除所有记忆
-                        </Button>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-3">
-                          <Button
-                            variant="outline"
-                            className="w-full"
-                            disabled={wipeBusy}
-                            onClick={() => setWipeConfirm(false)}
+                    <div className="pt-2 overflow-hidden">
+                      <AnimatePresence mode="wait">
+                        {!wipeConfirm ? (
+                          <motion.div
+                            key="wipe-btn"
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -10 }}
+                            transition={{ duration: 0.2 }}
                           >
-                            取消
-                          </Button>
-                          <Button
-                            className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                            disabled={wipeBusy}
-                            onClick={async () => {
-                              setWipeBusy(true);
-                              try {
-                                await invoke("wipe_all_memory");
-                                setWipeConfirm(false);
-                                setShowSettings(false);
-                                setChatMessages([]);
-                                setSearchResults([]);
-                                setMessageInput("");
-                                setHasInteracted(false);
-                                await loadConfig();
-                                setShowWelcome(true);
-                                setWelcomeStep(1);
-                              } finally {
-                                setWipeBusy(false);
-                              }
-                            }}
+                            <Button
+                              className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              disabled={wipeBusy}
+                              onClick={() => setWipeConfirm(true)}
+                            >
+                              抹除所有记忆
+                            </Button>
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="wipe-confirm"
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -10 }}
+                            transition={{ duration: 0.2 }}
+                            className="grid grid-cols-2 gap-3"
                           >
-                            确认抹除
-                          </Button>
-                        </div>
-                      )}
+                            <Button
+                              variant="outline"
+                              className="w-full"
+                              disabled={wipeBusy}
+                              onClick={() => setWipeConfirm(false)}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              disabled={wipeBusy}
+                              onClick={async () => {
+                                setWipeBusy(true);
+                                try {
+                                  await invoke("wipe_all_memory");
+                                  setWipeConfirm(false);
+                                  setShowSettings(false);
+                                  setChatMessages([]);
+                                  setSearchResults([]);
+                                  setMessageInput("");
+                                  setHasInteracted(false);
+                                  await loadConfig();
+                                  setShowWelcome(true);
+                                  setWelcomeStep(1);
+                                } finally {
+                                  setWipeBusy(false);
+                                }
+                              }}
+                            >
+                              确认抹除
+                            </Button>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
                   </div>
                 </CardContent>

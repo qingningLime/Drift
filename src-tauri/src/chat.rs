@@ -358,6 +358,12 @@ pub async fn wipe_all_memory(
 
     let windows = app_handle.webview_windows();
     for (label, window) in windows {
+        // 尝试清除所有 webview 的浏览数据（包括 cookie、缓存等）
+        // Tauri v2 API: clear_all_browsing_data()
+        // 注意：即使是 main window，清除数据也不会影响 localStorage/IndexedDB (除非 webview 单独配置了)
+        // 但通常我们希望清除的是 webview 窗口的 session/cookies
+        let _ = window.clear_all_browsing_data();
+        
         if label != "main" {
             let _ = window.close();
         }
