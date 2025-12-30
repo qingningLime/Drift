@@ -1186,17 +1186,38 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 chatInterface.addEventListener('mousemove', updateMousePosition);
 
                 // Suggestions Carousel
+                const itemHeight = 24;
                 let currentSuggestion = 0;
-                setInterval(() => {{
-                    currentSuggestion = (currentSuggestion + 1) % suggestionItems.length;
-                    suggestionTrack.style.transform = `translateY(-${{currentSuggestion * 20}}px)`;
-                }}, 4000);
+                
+                // Clone first item for seamless loop
+                if (suggestionItems.length > 0) {{
+                    const firstItemClone = suggestionItems[0].cloneNode(true);
+                    suggestionTrack.appendChild(firstItemClone);
+                    
+                    setInterval(() => {{
+                        currentSuggestion++;
+                        suggestionTrack.style.transition = 'transform 0.5s cubic-bezier(0.16, 1, 0.3, 1)';
+                        suggestionTrack.style.transform = `translateY(-${{currentSuggestion * itemHeight}}px)`;
 
-                suggestionItems.forEach(item => {{
-                    item.addEventListener('click', () => {{
-                        input.value = item.textContent;
-                        sendMessage();
-                    }});
+                        // If we reached the clone (which is at index length)
+                        if (currentSuggestion === suggestionItems.length) {{
+                            // Wait for animation to finish then reset instantly
+                            setTimeout(() => {{
+                                suggestionTrack.style.transition = 'none';
+                                currentSuggestion = 0;
+                                suggestionTrack.style.transform = 'translateY(0)';
+                            }}, 500);
+                        }}
+                    }}, 4000);
+                }}
+
+                // Event delegation for suggestions (handles clones too)
+                suggestionTrack.addEventListener('click', (e) => {{
+                    const item = e.target.closest('.drift-suggestion-item');
+                    if (item) {{
+                        input.value = item.textContent.trim();
+                        handleSend(); // Use the handleSend wrapper
+                    }}
                 }});
 
                 // 显示通知
