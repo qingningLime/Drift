@@ -202,7 +202,8 @@ function App() {
         ...loadedConfig,
         disableWebSearch: loadedConfig.disableWebSearch || false
       });
-      setShowWelcome(!loadedConfig.apiKey?.trim());
+      const shouldShowWelcome = !loadedConfig.apiKey?.trim();
+      setShowWelcome(prev => prev || shouldShowWelcome);
       try {
         const imports = await invoke("load_cookie_imports") as CookieImport[];
         setCookieImports(imports);
