@@ -687,14 +687,14 @@ function App() {
                           className="space-y-4"
                         >
                           <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
-                            在其他浏览器里复制 Cookie（请求头里的 `Cookie:` 或开发者工具里的 cookie 列表），粘贴到这里即可。仅能写入普通 cookie，HttpOnly 无法通过前端注入。
+                            支持普通导入（填写 Domain 和 Cookie）或批量导入（直接粘贴 JSON 数组或 Netscape 格式文本，无需填写 Domain）。
                           </div>
-                          <div className="space-y-2">
+                          <div className={cn("space-y-2 transition-opacity duration-200", (cookieImportValue.trim().startsWith('[') || (cookieImportValue.includes('\t') && cookieImportValue.split('\n').length > 0)) ? "opacity-40 pointer-events-none" : "")}>
                             <label className="text-sm font-medium">Domain</label>
                             <Input
                               value={cookieImportDomain}
                               onChange={(e) => setCookieImportDomain(e.target.value)}
-                              placeholder="example.com"
+                              placeholder="example.com (批量导入时自动忽略)"
                             />
                           </div>
                           <div className="space-y-2">
@@ -702,7 +702,7 @@ function App() {
                             <textarea
                               value={cookieImportValue}
                               onChange={(e) => setCookieImportValue(e.target.value)}
-                              placeholder="name=value; other=value2"
+                              placeholder="name=value; ... 或者粘贴 EditThisCookie 导出的 JSON / Netscape 格式"
                               className="w-full min-h-[120px] rounded-2xl border border-white/10 bg-background/50 px-3 py-2 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none backdrop-blur-sm transition-all duration-200"
                             />
                           </div>
@@ -727,16 +727,29 @@ function App() {
                               <Button
                                 variant="outline"
                                 className="rounded-xl"
-                                disabled={welcomeBusy || !cookieImportDomain.trim() || !cookieImportValue.trim()}
+                                disabled={welcomeBusy || !cookieImportValue.trim()}
                                 onClick={async () => {
                                   setWelcomeBusy(true);
                                   setWelcomeError(null);
                                   try {
-                                    await invoke("save_cookie_import", { domain: cookieImportDomain.trim(), cookie: cookieImportValue.trim() });
+                                    const raw = cookieImportValue.trim();
+                                    const isBatch = raw.startsWith('[') || (raw.includes('\t') && raw.split('\n').length > 0);
+                                    
+                                    if (isBatch) {
+                                      const count = await invoke("import_cookies_from_text", { text: raw }) as number;
+                                      // 显示成功信息 (通过 error 状态临时显示)
+                                      setWelcomeError(`成功批量导入 ${count} 个域名的 Cookie！`);
+                                      setCookieImportDomain("");
+                                      setCookieImportValue("");
+                                    } else {
+                                      if (!cookieImportDomain.trim()) throw new Error("请输入域名");
+                                      await invoke("save_cookie_import", { domain: cookieImportDomain.trim(), cookie: raw });
+                                      setCookieImportDomain("");
+                                      setCookieImportValue("");
+                                    }
+                                    
                                     const imports = await invoke("load_cookie_imports") as CookieImport[];
                                     setCookieImports(imports);
-                                    setCookieImportDomain("");
-                                    setCookieImportValue("");
                                   } catch (e) {
                                     setWelcomeError(String(e));
                                   } finally {

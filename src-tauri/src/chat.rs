@@ -245,6 +245,100 @@ pub async fn save_cookie_import(
     Ok(())
 }
 
+#[derive(Debug, Deserialize)]
+struct JsonCookie {
+    domain: String,
+    name: String,
+    value: String,
+}
+
+#[tauri::command]
+pub async fn import_cookies_from_text(
+    app_handle: tauri::AppHandle,
+    text: String,
+) -> Result<usize, String> {
+    let mut new_cookies: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+
+    // 1. 尝试解析为 JSON
+    if let Ok(json_cookies) = serde_json::from_str::<Vec<JsonCookie>>(&text) {
+        for c in json_cookies {
+            let domain = c.domain.trim().trim_start_matches('.').to_string();
+            if !domain.is_empty() && !c.name.is_empty() && !c.value.is_empty() {
+                new_cookies.entry(domain).or_default().push((c.name, c.value));
+            }
+        }
+    } else {
+        // 2. 尝试解析为 Netscape 格式 (Tab 分隔)
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() >= 7 {
+                // domain, flag, path, secure, expiration, name, value
+                let domain = parts[0].trim().trim_start_matches('.').to_string();
+                let name = parts[5].trim().to_string();
+                let value = parts[6].trim().to_string();
+
+                if !domain.is_empty() && !name.is_empty() {
+                    new_cookies.entry(domain).or_default().push((name, value));
+                }
+            }
+        }
+    }
+
+    if new_cookies.is_empty() {
+        return Err("未识别到有效的 Cookie 数据 (支持 JSON 或 Netscape 格式)".to_string());
+    }
+
+    // 3. 合并到现有 Cookie
+    let mut imports = load_cookie_imports_internal(&app_handle);
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as u64;
+
+    let mut count = 0;
+    for (domain, pairs) in new_cookies {
+        // 构建 Cookie 字符串: key1=value1; key2=value2
+        let cookie_str = pairs
+            .into_iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join("; ");
+
+        let mut found = false;
+        for entry in imports.iter_mut() {
+            if entry.domain.trim().trim_start_matches('.').eq_ignore_ascii_case(&domain) {
+                // 简单的覆盖逻辑，理想情况下应该解析旧 Cookie 并合并，但这里直接覆盖更简单且通常符合预期
+                entry.cookie = cookie_str.clone();
+                entry.updated_at = now;
+                found = true;
+                break;
+            }
+        }
+
+        if !found {
+            imports.push(CookieImport {
+                domain,
+                cookie: cookie_str,
+                updated_at: now,
+            });
+        }
+        count += 1;
+    }
+
+    let path = get_cookies_path(&app_handle);
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&imports).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(count)
+}
+
 #[tauri::command]
 pub async fn load_cookie_imports(
     app_handle: tauri::AppHandle,
