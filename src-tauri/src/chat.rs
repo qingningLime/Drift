@@ -8,6 +8,8 @@ use reqwest::Client;
 use scraper::{Html, Selector};
 use url::Url; // 添加URL解析库
 use tauri::{WebviewWindowBuilder, WebviewUrl};
+use tauri::Manager;
+use std::time::SystemTime;
 
 // 用于生成唯一的webview标签
 static WINDOW_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -50,6 +52,13 @@ pub struct ChatConfig {
     pub system_prompt: String,
     #[serde(rename = "disableWebSearch")]
     pub disable_web_search: bool, // false 表示启用联网搜索（默认）
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CookieImport {
+    pub domain: String,
+    pub cookie: String,
+    pub updated_at: u64,
 }
 
 impl Default for ChatConfig {
@@ -102,6 +111,48 @@ pub fn get_data_dir(app_handle: &tauri::AppHandle) -> PathBuf {
     data_dir
 }
 
+fn get_cache_dir(app_handle: &tauri::AppHandle) -> PathBuf {
+    let app_name = &app_handle.config().identifier.clone();
+    let mut cache_dir = directories::BaseDirs::new()
+        .map(|base_dirs| base_dirs.cache_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    cache_dir.push(app_name);
+    cache_dir
+}
+
+fn get_cookies_path(app_handle: &tauri::AppHandle) -> PathBuf {
+    get_data_dir(app_handle).join("cookies.json")
+}
+
+fn load_cookie_imports_internal(app_handle: &tauri::AppHandle) -> Vec<CookieImport> {
+    let path = get_cookies_path(app_handle);
+    if !path.exists() {
+        return vec![];
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![];
+    };
+    serde_json::from_str::<Vec<CookieImport>>(&text).unwrap_or_default()
+}
+
+fn cookie_for_url(app_handle: &tauri::AppHandle, url: &Url) -> Option<String> {
+    let host = url.host_str()?.to_lowercase();
+    let imports = load_cookie_imports_internal(app_handle);
+    for entry in imports {
+        let domain = entry.domain.trim().trim_start_matches('.').to_lowercase();
+        if domain.is_empty() {
+            continue;
+        }
+        if host == domain || host.ends_with(&format!(".{}", domain)) {
+            let cookie = entry.cookie.trim().to_string();
+            if !cookie.is_empty() {
+                return Some(cookie);
+            }
+        }
+    }
+    None
+}
+
 // 保存聊天配置
 #[tauri::command]
 pub async fn save_config(
@@ -146,11 +197,92 @@ pub async fn load_config(
     }
 }
 
+#[tauri::command]
+pub async fn save_cookie_import(
+    app_handle: tauri::AppHandle,
+    domain: String,
+    cookie: String,
+) -> Result<(), String> {
+    let normalized_domain = domain.trim().trim_start_matches('.').to_string();
+    if normalized_domain.is_empty() {
+        return Err("domain is empty".to_string());
+    }
+    if cookie.trim().is_empty() {
+        return Err("cookie is empty".to_string());
+    }
+
+    let mut imports = load_cookie_imports_internal(&app_handle);
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as u64;
+
+    let mut found = false;
+    for entry in imports.iter_mut() {
+        if entry.domain.trim().trim_start_matches('.').eq_ignore_ascii_case(&normalized_domain) {
+            entry.cookie = cookie.clone();
+            entry.updated_at = now;
+            found = true;
+            break;
+        }
+    }
+
+    if !found {
+        imports.push(CookieImport {
+            domain: normalized_domain,
+            cookie,
+            updated_at: now,
+        });
+    }
+
+    let path = get_cookies_path(&app_handle);
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&imports).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn load_cookie_imports(
+    app_handle: tauri::AppHandle,
+) -> Result<Vec<CookieImport>, String> {
+    Ok(load_cookie_imports_internal(&app_handle))
+}
+
+#[tauri::command]
+pub async fn wipe_all_memory(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    {
+        let mut chat_state = state.chat.lock().await;
+        chat_state.config = ChatConfig::default();
+    }
+
+    let windows = app_handle.webview_windows();
+    for (label, window) in windows {
+        if label != "main" {
+            let _ = window.close();
+        }
+    }
+
+    tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
+
+    let data_dir = get_data_dir(&app_handle);
+    let cache_dir = get_cache_dir(&app_handle);
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+    let _ = std::fs::remove_dir_all(&cache_dir);
+
+    Ok(())
+}
+
 // 记录用户行为的命令
 #[tauri::command]
 pub async fn log_user_action(source: String, action: String, details: serde_json::Value) -> Result<(), String> {
-    use std::time::SystemTime;
-    
     #[derive(Debug, Serialize, Deserialize)]
     struct UserAction {
         action: String,
@@ -223,6 +355,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
     
     // 解析URL以确保它是有效的
     let parsed_url = url::Url::parse(&url).map_err(|e| e.to_string())?;
+    let cookie_header = cookie_for_url(&app_handle, &parsed_url);
     
     // 创建WebView窗口
     let webview = WebviewWindowBuilder::new(
@@ -242,10 +375,39 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
     tauri::async_runtime::spawn(async move {
         // 等待页面加载完成
         tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+
+        let cookie_inject_script = if let Some(cookie) = cookie_header {
+            let cookie_json = serde_json::to_string(&cookie).unwrap_or_else(|_| "\"\"".to_string());
+            format!(
+                r#"
+            try {{
+                if (!window.__DRIFT_COOKIES_APPLIED) {{
+                    const raw = {cookie_json};
+                    const parts = raw.split(';').map(s => s.trim()).filter(Boolean);
+                    for (const part of parts) {{
+                        const eq = part.indexOf('=');
+                        if (eq <= 0) continue;
+                        const name = part.slice(0, eq).trim();
+                        const value = part.slice(eq + 1).trim();
+                        if (!name) continue;
+                        document.cookie = `${{name}}=${{value}}; path=/`;
+                    }}
+                    window.__DRIFT_COOKIES_APPLIED = true;
+                    setTimeout(() => {{
+                        try {{ location.reload(); }} catch (_) {{}}
+                    }}, 0);
+                }}
+            }} catch (_) {{}}
+            "#
+            )
+        } else {
+            String::new()
+        };
         
         // 注入JavaScript代码来监听页面行为 - 核心实现
         let js_script = format!(r#"
         (function() {{
+            {cookie_inject_script}
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{

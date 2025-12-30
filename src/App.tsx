@@ -60,6 +60,12 @@ interface ChatConfig {
   disableWebSearch: boolean;
 }
 
+interface CookieImport {
+  domain: string;
+  cookie: string;
+  updated_at: number;
+}
+
 function App() {
   // State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -68,6 +74,15 @@ function App() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(false);
+  const [welcomeStep, setWelcomeStep] = useState<1 | 2 | 3>(1);
+  const [welcomeBusy, setWelcomeBusy] = useState(false);
+  const [welcomeError, setWelcomeError] = useState<string | null>(null);
+  const [cookieImportDomain, setCookieImportDomain] = useState("");
+  const [cookieImportValue, setCookieImportValue] = useState("");
+  const [cookieImports, setCookieImports] = useState<CookieImport[]>([]);
+  const [wipeConfirm, setWipeConfirm] = useState(false);
+  const [wipeBusy, setWipeBusy] = useState(false);
   const [config, setConfig] = useState<ChatConfig>({
     apiKey: "",
     apiBase: "https://api.openai.com/v1",
@@ -187,6 +202,13 @@ function App() {
         ...loadedConfig,
         disableWebSearch: loadedConfig.disableWebSearch || false
       });
+      setShowWelcome(!loadedConfig.apiKey?.trim());
+      try {
+        const imports = await invoke("load_cookie_imports") as CookieImport[];
+        setCookieImports(imports);
+      } catch {
+        setCookieImports([]);
+      }
     } catch (error) {
       console.error("Failed to load config:", error);
     }
@@ -280,6 +302,12 @@ function App() {
 
     setHasInteracted(true);
     setSuggestions([]);
+
+    if (!config.apiKey.trim()) {
+      setShowWelcome(true);
+      setWelcomeStep(1);
+      return;
+    }
 
     const openUrl = getOpenableUrl(messageInput);
     if (openUrl) {
@@ -544,7 +572,200 @@ function App() {
       {/* Main Content */}
       <main className="relative z-10 flex-1 flex flex-col w-full max-w-7xl mx-auto px-4 pt-24 pb-10">
         <AnimatePresence mode="wait">
-          {!hasInteracted ? (
+          {showWelcome ? (
+            <motion.div
+              key="welcome"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 16 }}
+              transition={{ duration: 0.35, ease: [0.32, 0.72, 0, 1] }}
+              className="w-full flex-1 flex items-center justify-center"
+            >
+              <div className="w-full max-w-2xl">
+                <Card className="border-white/10 bg-background/60 backdrop-blur-2xl shadow-2xl">
+                  <CardContent className="p-8">
+                    <div className="flex items-start justify-between gap-4 mb-8">
+                      <div className="space-y-2">
+                        <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">Welcome to Drift</h1>
+                        <p className="text-sm text-muted-foreground">
+                          {welcomeStep === 1
+                            ? "配置你的 API，然后开始搜索与阅读。"
+                            : welcomeStep === 2
+                              ? "可选：导入 Cookie，便于在内置浏览器中保持登录态。"
+                              : "完成配置，开始使用。"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span className={cn("px-2 py-1 rounded-full border border-white/10", welcomeStep === 1 ? "bg-primary/10 text-foreground" : "bg-muted/30")}>1</span>
+                        <span className="opacity-60">/</span>
+                        <span className={cn("px-2 py-1 rounded-full border border-white/10", welcomeStep === 2 ? "bg-primary/10 text-foreground" : "bg-muted/30")}>2</span>
+                        <span className="opacity-60">/</span>
+                        <span className={cn("px-2 py-1 rounded-full border border-white/10", welcomeStep === 3 ? "bg-primary/10 text-foreground" : "bg-muted/30")}>3</span>
+                      </div>
+                    </div>
+
+                    {welcomeError && (
+                      <div className="mb-6 rounded-2xl border border-white/10 bg-muted/30 px-4 py-3 text-sm text-foreground/90">
+                        {welcomeError}
+                      </div>
+                    )}
+
+                    {welcomeStep === 1 && (
+                      <div className="space-y-4">
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">API Base URL</label>
+                          <Input
+                            value={config.apiBase}
+                            onChange={(e) => setConfig({ ...config, apiBase: e.target.value })}
+                            placeholder="https://api.openai.com/v1"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">API Key</label>
+                          <Input
+                            type="password"
+                            value={config.apiKey}
+                            onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
+                            placeholder="sk-..."
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">Model</label>
+                          <Input
+                            value={config.model}
+                            onChange={(e) => setConfig({ ...config, model: e.target.value })}
+                            placeholder="gpt-4o-mini / gpt-3.5-turbo"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3 pt-2">
+                          <Button
+                            variant="ghost"
+                            className="rounded-xl"
+                            onClick={() => setShowSettings(true)}
+                          >
+                            Advanced Settings
+                          </Button>
+                          <Button
+                            className="rounded-xl"
+                            disabled={welcomeBusy || !config.apiKey.trim()}
+                            onClick={async () => {
+                              setWelcomeBusy(true);
+                              setWelcomeError(null);
+                              try {
+                                await invoke("save_config", { config });
+                                await loadConfig();
+                                setWelcomeStep(2);
+                              } catch (e) {
+                                setWelcomeError(String(e));
+                              } finally {
+                                setWelcomeBusy(false);
+                              }
+                            }}
+                          >
+                            Continue
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {welcomeStep === 2 && (
+                      <div className="space-y-4">
+                        <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+                          在其他浏览器里复制 Cookie（请求头里的 `Cookie:` 或开发者工具里的 cookie 列表），粘贴到这里即可。仅能写入普通 cookie，HttpOnly 无法通过前端注入。
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">Domain</label>
+                          <Input
+                            value={cookieImportDomain}
+                            onChange={(e) => setCookieImportDomain(e.target.value)}
+                            placeholder="example.com"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">Cookie</label>
+                          <textarea
+                            value={cookieImportValue}
+                            onChange={(e) => setCookieImportValue(e.target.value)}
+                            placeholder="name=value; other=value2"
+                            className="w-full min-h-[120px] rounded-2xl border border-white/10 bg-background/50 px-3 py-2 text-sm outline-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:outline-none backdrop-blur-sm transition-all duration-200"
+                          />
+                        </div>
+                        {cookieImports.length > 0 && (
+                          <div className="flex flex-wrap gap-2 pt-2">
+                            {cookieImports.slice(0, 6).map((c) => (
+                              <span key={c.domain} className="text-xs px-3 py-1 rounded-full bg-muted/30 border border-white/10">
+                                {c.domain}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-3 pt-2">
+                          <Button
+                            variant="ghost"
+                            className="rounded-xl"
+                            onClick={() => setWelcomeStep(3)}
+                          >
+                            Skip
+                          </Button>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              className="rounded-xl"
+                              disabled={welcomeBusy || !cookieImportDomain.trim() || !cookieImportValue.trim()}
+                              onClick={async () => {
+                                setWelcomeBusy(true);
+                                setWelcomeError(null);
+                                try {
+                                  await invoke("save_cookie_import", { domain: cookieImportDomain.trim(), cookie: cookieImportValue.trim() });
+                                  const imports = await invoke("load_cookie_imports") as CookieImport[];
+                                  setCookieImports(imports);
+                                  setCookieImportDomain("");
+                                  setCookieImportValue("");
+                                } catch (e) {
+                                  setWelcomeError(String(e));
+                                } finally {
+                                  setWelcomeBusy(false);
+                                }
+                              }}
+                            >
+                              Import
+                            </Button>
+                            <Button
+                              className="rounded-xl"
+                              onClick={() => setWelcomeStep(3)}
+                            >
+                              Continue
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {welcomeStep === 3 && (
+                      <div className="space-y-6">
+                        <div className="rounded-2xl border border-white/10 bg-muted/20 px-4 py-4 text-sm text-muted-foreground">
+                          你可以随时在右上角 Settings 里修改 API、导入 Cookie 或抹除所有记忆。
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <Button variant="ghost" className="rounded-xl" onClick={() => setWelcomeStep(2)}>Back</Button>
+                          <Button
+                            className="rounded-xl"
+                            onClick={() => {
+                              setShowWelcome(false);
+                              setWelcomeError(null);
+                              setWelcomeBusy(false);
+                            }}
+                          >
+                            Start
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            </motion.div>
+          ) : !hasInteracted ? (
             /* Hero Search Section */
             <motion.div 
               key="hero"
@@ -802,10 +1023,57 @@ function App() {
                       onClick={async () => {
                         await invoke("save_config", { config });
                         setShowSettings(false);
+                        await loadConfig();
                       }}
                     >
                       Save Changes
                     </Button>
+
+                    <div className="pt-2">
+                      {!wipeConfirm ? (
+                        <Button
+                          className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                          disabled={wipeBusy}
+                          onClick={() => setWipeConfirm(true)}
+                        >
+                          抹除所有记忆
+                        </Button>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3">
+                          <Button
+                            variant="outline"
+                            className="w-full"
+                            disabled={wipeBusy}
+                            onClick={() => setWipeConfirm(false)}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                            disabled={wipeBusy}
+                            onClick={async () => {
+                              setWipeBusy(true);
+                              try {
+                                await invoke("wipe_all_memory");
+                                setWipeConfirm(false);
+                                setShowSettings(false);
+                                setChatMessages([]);
+                                setSearchResults([]);
+                                setMessageInput("");
+                                setHasInteracted(false);
+                                await loadConfig();
+                                setShowWelcome(true);
+                                setWelcomeStep(1);
+                              } finally {
+                                setWipeBusy(false);
+                              }
+                            }}
+                          >
+                            确认抹除
+                          </Button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

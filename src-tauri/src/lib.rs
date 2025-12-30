@@ -10,6 +10,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             chat::save_config,
             chat::load_config,
+            chat::save_cookie_import,
+            chat::load_cookie_imports,
+            chat::wipe_all_memory,
             chat::send_message,
             chat::get_baidu_suggestions,
             chat::create_webview,      // 添加新命令
