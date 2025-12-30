@@ -774,17 +774,24 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
                             border-color: rgba(255, 255, 255, 0.9);
                         }}
-                        .drift-notification::before {{
-                            content: '';
+                        /* Mouse Tracking Glow */
+                        .drift-card-glow {{
                             position: absolute;
-                            inset: 0;
-                            background: linear-gradient(120deg, rgba(255,255,255,0) 30%, rgba(255,255,255,0.4) 50%, rgba(255,255,255,0) 70%);
-                            transform: skewX(-20deg) translateX(-150%);
-                            transition: transform 1s;
+                            top: 0; left: 0; right: 0; bottom: 0;
+                            border-radius: inherit;
+                            pointer-events: none;
+                            z-index: -1;
+                            background: radial-gradient(
+                                600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), 
+                                rgba(255, 255, 255, 0.4), 
+                                transparent 40%
+                            );
+                            opacity: 0;
+                            transition: opacity 0.3s;
                         }}
-                        .drift-notification:hover::before {{
-                            transform: skewX(-20deg) translateX(150%);
-                            transition: transform 1.5s;
+                        .drift-notification:hover .drift-card-glow,
+                        .drift-chat-interface:hover .drift-card-glow {{
+                            opacity: 1;
                         }}
                         
                         /* Chat Interface */
@@ -832,6 +839,12 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             gap: 16px;
                             scroll-behavior: smooth;
                         }}
+                        /* Hide Scrollbar */
+                        .drift-chat-messages::-webkit-scrollbar {{
+                            width: 0px;
+                            background: transparent;
+                        }}
+                        
                         .drift-message {{
                             max-width: 85%;
                             padding: 10px 14px;
@@ -853,6 +866,27 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             border-bottom-left-radius: 4px;
                         }}
                         
+                        /* Thinking Animation */
+                        .drift-thinking-container {{
+                            display: flex;
+                            align-items: center;
+                            gap: 4px;
+                            padding: 4px 8px;
+                        }}
+                        .drift-thinking-dot {{
+                            width: 6px;
+                            height: 6px;
+                            background: #666;
+                            border-radius: 50%;
+                            animation: driftPulse 1.4s infinite ease-in-out both;
+                        }}
+                        .drift-thinking-dot:nth-child(1) {{ animation-delay: -0.32s; }}
+                        .drift-thinking-dot:nth-child(2) {{ animation-delay: -0.16s; }}
+                        @keyframes driftPulse {{
+                            0%, 80%, 100% {{ transform: scale(0); opacity: 0.5; }}
+                            40% {{ transform: scale(1); opacity: 1; }}
+                        }}
+
                         /* Markdown Styles */
                         .drift-markdown p {{ margin: 0 0 10px 0; }}
                         .drift-markdown p:last-child {{ margin-bottom: 0; }}
@@ -884,10 +918,17 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             padding: 16px;
                             border-top: 1px solid rgba(0, 0, 0, 0.05);
                             background: rgba(255, 255, 255, 0.6);
+                            display: flex;
+                            flex-direction: column;
+                            gap: 8px;
+                        }}
+                        .drift-input-wrapper {{
+                            position: relative;
+                            width: 100%;
                         }}
                         .drift-chat-input {{
                             width: 100%;
-                            padding: 10px 14px;
+                            padding: 10px 40px 10px 14px;
                             border-radius: 20px;
                             border: 1px solid rgba(0, 0, 0, 0.1);
                             background: rgba(255, 255, 255, 0.5);
@@ -902,6 +943,51 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             border-color: #007AFF;
                             background: white;
                             box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.1);
+                        }}
+                        .drift-send-btn {{
+                            position: absolute;
+                            right: 6px;
+                            top: 50%;
+                            transform: translateY(-50%);
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 50%;
+                            background: transparent;
+                            color: #007AFF;
+                            border: none;
+                            cursor: pointer;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            transition: all 0.2s;
+                        }}
+                        .drift-send-btn:hover {{
+                            background: rgba(0, 122, 255, 0.1);
+                        }}
+                        .drift-suggestions {{
+                            height: 20px;
+                            overflow: hidden;
+                            position: relative;
+                            margin-left: 4px;
+                        }}
+                        .drift-suggestion-track {{
+                            display: flex;
+                            flex-direction: column;
+                            transition: transform 0.5s ease;
+                        }}
+                        .drift-suggestion-item {{
+                            height: 20px;
+                            line-height: 20px;
+                            font-size: 12px;
+                            color: #888;
+                            cursor: pointer;
+                            white-space: nowrap;
+                            overflow: hidden;
+                            text-overflow: ellipsis;
+                            transition: color 0.2s;
+                        }}
+                        .drift-suggestion-item:hover {{
+                            color: #007AFF;
                         }}
                         
                         /* Minimized Handle */
@@ -958,6 +1044,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const notification = document.createElement('div');
                 notification.className = 'drift-notification';
                 notification.innerHTML = `
+                    <div class="drift-card-glow"></div>
                     <img style="width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);" src="data:image/png;base64,{icon_b64}" />
                     <div style="flex: 1; min-width: 0;">
                         <div style="font-weight: 600; font-size: 14px; margin-bottom: 2px; line-height: 1.2;">Drift</div>
@@ -973,6 +1060,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const chatInterface = document.createElement('div');
                 chatInterface.className = 'drift-chat-interface';
                 chatInterface.innerHTML = `
+                    <div class="drift-card-glow"></div>
                     <div class="drift-chat-header">
                         <div class="drift-chat-title">Drift</div>
                         <div class="drift-close-btn">×</div>
@@ -983,7 +1071,20 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         </div>
                     </div>
                     <div class="drift-chat-input-area">
-                        <textarea class="drift-chat-input" placeholder="Ask about this page..."></textarea>
+                        <div class="drift-input-wrapper">
+                            <textarea class="drift-chat-input" placeholder="Ask about this page..."></textarea>
+                            <button class="drift-send-btn">
+                                <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path></svg>
+                            </button>
+                        </div>
+                        <div class="drift-suggestions">
+                            <div class="drift-suggestion-track">
+                                <div class="drift-suggestion-item">Please help me summarize this webpage</div>
+                                <div class="drift-suggestion-item">What is the main content of this article?</div>
+                                <div class="drift-suggestion-item">Explain the key concepts here</div>
+                                <div class="drift-suggestion-item">Are there any actionable steps mentioned?</div>
+                            </div>
+                        </div>
                     </div>
                 `;
                 root.appendChild(chatInterface);
@@ -999,6 +1100,34 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const messagesContainer = chatInterface.querySelector('.drift-chat-messages');
                 const input = chatInterface.querySelector('.drift-chat-input');
                 const closeBtn = chatInterface.querySelector('.drift-chat-header .drift-close-btn');
+                const sendBtn = chatInterface.querySelector('.drift-send-btn');
+                const suggestionTrack = chatInterface.querySelector('.drift-suggestion-track');
+                const suggestionItems = chatInterface.querySelectorAll('.drift-suggestion-item');
+
+                // Mouse Tracking
+                const updateMousePosition = (e) => {{
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = e.clientX - rect.left;
+                    const y = e.clientY - rect.top;
+                    e.currentTarget.style.setProperty('--mouse-x', `${{x}}px`);
+                    e.currentTarget.style.setProperty('--mouse-y', `${{y}}px`);
+                }};
+                notification.addEventListener('mousemove', updateMousePosition);
+                chatInterface.addEventListener('mousemove', updateMousePosition);
+
+                // Suggestions Carousel
+                let currentSuggestion = 0;
+                setInterval(() => {{
+                    currentSuggestion = (currentSuggestion + 1) % suggestionItems.length;
+                    suggestionTrack.style.transform = `translateY(-${{currentSuggestion * 20}}px)`;
+                }}, 4000);
+
+                suggestionItems.forEach(item => {{
+                    item.addEventListener('click', () => {{
+                        input.value = item.textContent;
+                        sendMessage();
+                    }});
+                }});
 
                 // 显示通知
                 requestAnimationFrame(() => {{
@@ -1057,37 +1186,55 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 // 发送消息逻辑
                 let currentAssistantMessage = null;
                 
-                const appendMessage = (role, text) => {{
+                const appendMessage = (role, html) => {{
                     const div = document.createElement('div');
                     div.className = `drift-message ${{role}}`;
-                    div.textContent = text;
+                    div.innerHTML = html;
                     messagesContainer.appendChild(div);
                     messagesContainer.scrollTop = messagesContainer.scrollHeight;
                     return div;
                 }};
 
+                const sendMessage = () => {{
+                    const text = input.value.trim();
+                    if (!text) return;
+
+                    // User message is plain text, escape it
+                    const escapedText = text.replace(/&/g, "&amp;")
+                                        .replace(/</g, "&lt;")
+                                        .replace(/>/g, "&gt;")
+                                        .replace(/"/g, "&quot;")
+                                        .replace(/'/g, "&#039;");
+                    appendMessage('user', escapedText);
+                    input.value = '';
+                    
+                    // 准备 AI 回复容器 (Thinking Animation)
+                    currentAssistantMessage = appendMessage('assistant', `
+                        <div class="drift-thinking-container">
+                            <div class="drift-thinking-dot"></div>
+                            <div class="drift-thinking-dot"></div>
+                            <div class="drift-thinking-dot"></div>
+                        </div>
+                    `);
+                    
+                    // 获取页面内容上下文
+                    const pageContext = document.body.innerText.substring(0, 10000);
+
+                    // 调用后端
+                    window.__TAURI__.core.invoke('send_webview_chat_message', {{
+                        message: text,
+                        context: pageContext
+                    }});
+                }};
+
                 input.addEventListener('keydown', (e) => {{
                     if (e.key === 'Enter' && !e.shiftKey) {{
                         e.preventDefault();
-                        const text = input.value.trim();
-                        if (!text) return;
-
-                        appendMessage('user', text);
-                        input.value = '';
-                        
-                        // 准备 AI 回复容器
-                        currentAssistantMessage = appendMessage('assistant', 'Thinking...');
-                        
-                        // 获取页面内容上下文
-                        const pageContext = document.body.innerText.substring(0, 10000); // 限制上下文长度
-
-                        // 调用后端
-                        window.__TAURI__.core.invoke('send_webview_chat_message', {{
-                            message: text,
-                            context: pageContext
-                        }});
+                        sendMessage();
                     }}
                 }});
+                
+                sendBtn.addEventListener('click', sendMessage);
 
                 // 监听后端回复（一次性接收完整 HTML）
                 window.__TAURI__.event.listen('webview-ai-response', (event) => {{
