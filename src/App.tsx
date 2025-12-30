@@ -859,7 +859,7 @@ function App() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95, filter: "blur(10px)" }}
               transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
-              className="flex flex-col items-center justify-center w-full min-h-[60vh]"
+              className="flex flex-col items-center justify-center w-full min-h-[60vh] px-4"
             >
               <div className="w-full max-w-2xl flex flex-col items-center gap-6">
                 <motion.div 
@@ -977,7 +977,7 @@ function App() {
                   </div>
                   
                   <Card className="border-0 bg-transparent shadow-none">
-                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold prose-a:text-foreground prose-a:font-medium prose-a:underline prose-a:decoration-foreground/30 hover:prose-a:decoration-foreground prose-a:underline-offset-4 prose-th:text-foreground prose-td:text-foreground/90 prose-tr:border-white/10">
+                    <CardContent className="p-0 prose prose-lg dark:prose-invert max-w-none text-foreground/90 leading-relaxed prose-headings:text-foreground prose-headings:font-semibold prose-h1:text-3xl prose-h1:tracking-tight prose-h1:mt-0 prose-h2:text-2xl prose-h2:tracking-tight prose-h3:text-xl prose-h4:text-lg prose-strong:text-foreground prose-strong:font-semibold prose-a:!text-foreground dark:prose-a:!text-foreground prose-a:font-medium prose-a:underline prose-a:decoration-foreground/30 hover:prose-a:decoration-foreground prose-a:underline-offset-4 prose-th:text-foreground prose-td:text-foreground prose-tr:border-white/10 prose-table:bg-transparent">
                       {isLoading && !aiResponse ? (
                         <div className="flex flex-col gap-4">
                           <div className="flex items-center gap-2 text-muted-foreground">

@@ -593,6 +593,114 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             }});
             
             console.log("监控脚本注入成功");
+
+            // --- 通知弹窗逻辑开始 ---
+            (function() {{
+                const style = document.createElement('style');
+                style.textContent = `
+                    @keyframes slideIn {{
+                        from {{ transform: translateX(120%); opacity: 0; }}
+                        to {{ transform: translateX(0); opacity: 1; }}
+                    }}
+                    @keyframes slideOut {{
+                        from {{ transform: translateX(0); opacity: 1; }}
+                        to {{ transform: translateX(120%); opacity: 0; }}
+                    }}
+                    .drift-notification {{
+                        position: fixed;
+                        top: 20px;
+                        right: 20px;
+                        width: 320px;
+                        background: rgba(255, 255, 255, 0.85);
+                        backdrop-filter: blur(12px);
+                        -webkit-backdrop-filter: blur(12px);
+                        border-radius: 12px;
+                        padding: 16px;
+                        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.04);
+                        display: flex;
+                        align-items: flex-start;
+                        gap: 12px;
+                        z-index: 2147483647;
+                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                        animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+                        border: 1px solid rgba(255, 255, 255, 0.4);
+                        color: #1f2937;
+                    }}
+                    @media (prefers-color-scheme: dark) {{
+                        .drift-notification {{
+                            background: rgba(30, 30, 30, 0.85);
+                            border: 1px solid rgba(255, 255, 255, 0.1);
+                            color: #f3f4f6;
+                        }}
+                    }}
+                    .drift-notification.hiding {{
+                        animation: slideOut 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+                    }}
+                    .drift-icon {{
+                        width: 40px;
+                        height: 40px;
+                        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+                        border-radius: 10px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                        color: white;
+                        font-weight: bold;
+                        font-size: 20px;
+                        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+                    }}
+                    .drift-content {{
+                        flex: 1;
+                        min-width: 0;
+                    }}
+                    .drift-title {{
+                        font-weight: 600;
+                        font-size: 14px;
+                        margin-bottom: 4px;
+                        line-height: 1.2;
+                    }}
+                    .drift-message {{
+                        font-size: 13px;
+                        opacity: 0.8;
+                        line-height: 1.4;
+                    }}
+                    .drift-close {{
+                        position: absolute;
+                        top: 8px;
+                        left: 8px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 50%;
+                        background: rgba(128, 128, 128, 0.2);
+                        display: none; /* Hidden for sleekness, auto-close is enough */
+                        cursor: pointer;
+                    }}
+                `;
+                document.head.appendChild(style);
+
+                const notification = document.createElement('div');
+                notification.className = 'drift-notification';
+                notification.innerHTML = `
+                    <div class="drift-icon">D</div>
+                    <div class="drift-content">
+                        <div class="drift-title">Drift</div>
+                        <div class="drift-message">Opened new window for: ${{document.title || window.location.hostname}}</div>
+                    </div>
+                `;
+
+                document.body.appendChild(notification);
+
+                // Auto remove after 4 seconds
+                setTimeout(() => {{
+                    notification.classList.add('hiding');
+                    setTimeout(() => {{
+                        notification.remove();
+                        style.remove();
+                    }}, 500);
+                }}, 4000);
+            }})();
+            // --- 通知弹窗逻辑结束 ---
         }})();
         "#);
         
