@@ -536,11 +536,15 @@ pub async fn send_webview_chat_message(
                 } else {
                     let mut stream = response.bytes_stream();
                     let mut full_content = String::new();
+                    let mut buffer = String::new();
 
                     while let Some(item) = stream.next().await {
                         if let Ok(chunk) = item {
-                            let s = String::from_utf8_lossy(&chunk);
-                            for line in s.lines() {
+                            buffer.push_str(&String::from_utf8_lossy(&chunk));
+                            while let Some(pos) = buffer.find('\n') {
+                                let line = buffer[..pos].to_string();
+                                buffer = buffer[pos + 1..].to_string();
+                                let line = line.trim();
                                 if line.starts_with("data: ") {
                                     let data = line.trim_start_matches("data: ").trim();
                                     if data == "[DONE]" { continue; }
@@ -739,312 +743,373 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
 
             // --- 通知弹窗逻辑开始 ---
             (function() {{
-                // 创建样式
-                const styleId = 'drift-webview-styles';
-                if (!document.getElementById(styleId)) {{
-                    const style = document.createElement('style');
-                    style.id = styleId;
-                    style.textContent = `
-                        .drift-widget-container * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
-                        .drift-widget-container {{ position: fixed; top: 20px; right: 20px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }}
-                        
-                        /* Notification Card */
-                        .drift-notification {{
-                            pointer-events: auto;
-                            width: 320px;
-                            background: rgba(255, 255, 255, 0.85);
-                            backdrop-filter: blur(20px);
-                            -webkit-backdrop-filter: blur(20px);
-                            border-radius: 16px;
-                            padding: 16px;
-                            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04);
-                            display: flex;
-                            align-items: center;
-                            gap: 12px;
-                            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-                            transform: translateX(120%);
-                            opacity: 0;
-                            border: 1px solid rgba(255, 255, 255, 0.6);
-                            cursor: pointer;
-                            position: relative;
-                            overflow: hidden;
-                        }}
-                        .drift-notification:hover {{
-                            transform: scale(1.02) translateX(0) !important;
-                            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
-                            border-color: rgba(255, 255, 255, 0.9);
-                        }}
-                        /* Mouse Tracking Glow */
-                        .drift-card-glow {{
-                            position: absolute;
-                            top: 0; left: 0; right: 0; bottom: 0;
-                            border-radius: inherit;
-                            pointer-events: none;
-                            z-index: -1;
-                            background: radial-gradient(
-                                600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), 
-                                rgba(255, 255, 255, 0.4), 
-                                transparent 40%
-                            );
-                            opacity: 0;
-                            transition: opacity 0.3s;
-                        }}
-                        .drift-notification:hover .drift-card-glow {{
-                            opacity: 1;
-                        }}
-                        
-                        /* Chat Interface */
-                        .drift-chat-interface {{
-                            pointer-events: auto;
-                            width: 380px;
-                            height: 600px;
-                            background: rgba(255, 255, 255, 0.85);
-                            backdrop-filter: blur(40px);
-                            -webkit-backdrop-filter: blur(40px);
-                            border-radius: 20px;
-                            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
-                            display: flex;
-                            flex-direction: column;
-                            transform: translateX(120%);
-                            opacity: 0;
-                            transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-                            border: 1px solid rgba(255, 255, 255, 0.5);
-                            position: absolute;
-                            top: 0;
-                            right: 0;
-                            overflow: hidden;
-                        }}
-                        .drift-chat-header {{
-                            padding: 16px 20px;
-                            border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-                            display: flex;
-                            justify-content: space-between;
-                            align-items: center;
-                            background: rgba(255, 255, 255, 0.3);
-                        }}
-                        .drift-chat-title {{ font-weight: 600; font-size: 16px; color: #111; }}
-                        .drift-close-btn {{ 
-                            cursor: pointer; padding: 4px; border-radius: 50%; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
-                            transition: background 0.2s; color: #666;
-                        }}
-                        .drift-close-btn:hover {{ background: rgba(0,0,0,0.05); color: #000; }}
-                        
-                        .drift-chat-messages {{
-                            flex: 1;
-                            overflow-y: auto;
-                            padding: 20px;
-                            display: flex;
-                            flex-direction: column;
-                            gap: 16px;
-                            scroll-behavior: smooth;
-                        }}
-                        /* Hide Scrollbar */
-                        .drift-chat-messages::-webkit-scrollbar {{
-                            width: 0px;
-                            background: transparent;
-                        }}
-                        
-                        .drift-message {{
-                            max-width: 85%;
-                            padding: 10px 14px;
-                            border-radius: 12px;
-                            font-size: 14px;
-                            line-height: 1.5;
-                            word-wrap: break-word;
-                        }}
-                        .drift-message.user {{
-                            align-self: flex-end;
-                            background: #007AFF;
-                            color: white;
-                            border-bottom-right-radius: 4px;
-                        }}
-                        .drift-message.assistant {{
-                            align-self: flex-start;
-                            background: rgba(255, 255, 255, 0.4);
-                            color: #111;
-                            border-bottom-left-radius: 4px;
-                        }}
-                        
-                        /* Thinking Animation */
-                        .drift-thinking-container {{
-                            display: flex;
-                            align-items: center;
-                            gap: 4px;
-                            padding: 4px 8px;
-                        }}
-                        .drift-thinking-dot {{
-                            width: 6px;
-                            height: 6px;
-                            background: #666;
-                            border-radius: 50%;
-                            animation: driftPulse 1.4s infinite ease-in-out both;
-                        }}
-                        .drift-thinking-dot:nth-child(1) {{ animation-delay: -0.32s; }}
-                        .drift-thinking-dot:nth-child(2) {{ animation-delay: -0.16s; }}
-                        @keyframes driftPulse {{
-                            0%, 80%, 100% {{ transform: scale(0); opacity: 0.5; }}
-                            40% {{ transform: scale(1); opacity: 1; }}
-                        }}
-
-                        /* Markdown Styles */
-                        .drift-markdown p {{ margin: 0 0 10px 0; }}
-                        .drift-markdown p:last-child {{ margin-bottom: 0; }}
-                        .drift-markdown ul, .drift-markdown ol {{ margin: 0 0 10px 20px; padding: 0; }}
-                        .drift-markdown li {{ margin-bottom: 4px; }}
-                        .drift-markdown code {{ background: rgba(0,0,0,0.06); padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.9em; }}
-                        .drift-markdown pre {{ background: rgba(0,0,0,0.06); padding: 10px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }}
-                        .drift-markdown pre code {{ background: transparent; padding: 0; }}
-                        .drift-markdown h1, .drift-markdown h2, .drift-markdown h3 {{ margin: 16px 0 8px 0; font-weight: 600; line-height: 1.3; }}
-                        .drift-markdown h1 {{ font-size: 1.4em; }}
-                        .drift-markdown h2 {{ font-size: 1.2em; }}
-                        .drift-markdown h3 {{ font-size: 1.1em; }}
-                        .drift-markdown a {{ color: #007AFF; text-decoration: none; }}
-                        .drift-markdown a:hover {{ text-decoration: underline; }}
-                        .drift-markdown table {{ border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 0.9em; }}
-                        .drift-markdown th, .drift-markdown td {{ border: 1px solid rgba(0,0,0,0.1); padding: 6px 10px; text-align: left; }}
-                        .drift-markdown th {{ background: rgba(0,0,0,0.05); }}
-
-                        /* Animation */
-                        @keyframes driftFadeIn {{
-                            from {{ opacity: 0; transform: translateY(10px); }}
-                            to {{ opacity: 1; transform: translateY(0); }}
-                        }}
-                        .drift-fade-in {{
-                            animation: driftFadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-                        }}
-                        
-                        .drift-chat-input-area {{
-                            padding: 16px;
-                            border-top: 1px solid rgba(0, 0, 0, 0.05);
-                            background: rgba(255, 255, 255, 0.6);
-                            display: flex;
-                            flex-direction: column;
-                            gap: 8px;
-                        }}
-                        .drift-input-wrapper {{
-                            position: relative;
-                            width: 100%;
-                        }}
-                        .drift-chat-input {{
-                            width: 100%;
-                            padding: 10px 40px 10px 14px;
-                            border-radius: 20px;
-                            border: 1px solid rgba(0, 0, 0, 0.1);
-                            background: rgba(255, 255, 255, 0.5);
-                            outline: none;
-                            font-size: 14px;
-                            transition: all 0.2s;
-                            resize: none;
-                            height: 44px;
-                            line-height: 22px;
-                        }}
-                        .drift-chat-input:focus {{
-                            border-color: #007AFF;
-                            background: white;
-                            box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.1);
-                        }}
-                        .drift-send-btn {{
-                            position: absolute;
-                            right: 6px;
-                            top: 50%;
-                            transform: translateY(-50%);
-                            width: 32px;
-                            height: 32px;
-                            border-radius: 50%;
-                            background: #007AFF;
-                            color: white;
-                            border: none;
-                            cursor: pointer;
-                            display: flex;
-                            align-items: center;
-                            justify-content: center;
-                            transition: all 0.2s;
-                            box-shadow: 0 2px 5px rgba(0, 122, 255, 0.3);
-                        }}
-                        .drift-send-btn:hover {{
-                            background: #0063CC;
-                            box-shadow: 0 4px 8px rgba(0, 122, 255, 0.4);
-                        }}
-                        .drift-send-btn svg {{
-                            fill: currentColor;
-                            width: 16px;
-                            height: 16px;
-                        }}
-                        .drift-suggestions {{
-                            height: 20px;
-                            overflow: hidden;
-                            position: relative;
-                            margin-left: 4px;
-                        }}
-                        .drift-suggestion-track {{
-                            display: flex;
-                            flex-direction: column;
-                            transition: transform 0.5s ease;
-                        }}
-                        .drift-suggestion-item {{
-                            height: 20px;
-                            line-height: 20px;
-                            font-size: 12px;
-                            color: #888;
-                            cursor: pointer;
-                            white-space: nowrap;
-                            overflow: hidden;
-                            text-overflow: ellipsis;
-                            transition: color 0.2s;
-                        }}
-                        .drift-suggestion-item:hover {{
-                            color: #007AFF;
-                        }}
-                        
-                        /* Minimized Handle */
-                        .drift-minimized-handle {{
-                            pointer-events: auto;
-                            position: absolute;
-                            top: 10px;
-                            right: 0;
-                            width: 8px;
-                            height: 40px;
-                            background: rgba(100, 100, 100, 0.2);
-                            border-top-left-radius: 4px;
-                            border-bottom-left-radius: 4px;
-                            cursor: pointer;
-                            transition: all 0.3s;
-                            backdrop-filter: blur(4px);
-                        }}
-                        .drift-minimized-handle:hover {{
-                            opacity: 0;
-                        }}
-
-                        /* Dark Mode */
-                        @media (prefers-color-scheme: dark) {{
-                            .drift-notification {{ background: rgba(30, 30, 30, 0.85); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-interface {{ background: rgba(30, 30, 30, 0.85); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-header {{ background: rgba(30, 30, 30, 0.3); border-bottom-color: rgba(255, 255, 255, 0.1); }}
-                            .drift-chat-title {{ color: #f3f4f6; }}
-                            .drift-close-btn {{ color: #aaa; }}
-                            .drift-close-btn:hover {{ background: rgba(255,255,255,0.1); color: #fff; }}
-                            .drift-message.assistant {{ background: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.6); border-top-color: rgba(255, 255, 255, 0.1); }}
-                            .drift-chat-input {{ background: rgba(0, 0, 0, 0.2); border-color: rgba(255, 255, 255, 0.1); color: white; }}
-                            .drift-chat-input:focus {{ background: rgba(0, 0, 0, 0.4); }}
-                            
-                            .drift-markdown code {{ background: rgba(255,255,255,0.15); }}
-                            .drift-markdown pre {{ background: rgba(255,255,255,0.1); }}
-                            .drift-markdown th, .drift-markdown td {{ border-color: rgba(255,255,255,0.1); }}
-                            .drift-markdown th {{ background: rgba(255,255,255,0.1); }}
-                            .drift-markdown a {{ color: #5AC8FA; }}
-                        }}
-                    `;
-                    document.head.appendChild(style);
-                }}
-
                 // 避免重复注入
-                if (document.getElementById('drift-widget-root')) return;
+                if (document.getElementById('drift-widget-host')) return;
+
+                // 创建 Shadow DOM Host
+                const host = document.createElement('div');
+                host.id = 'drift-widget-host';
+                // 确保 Host 位于最顶层但默认不阻挡点击
+                host.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;';
+                document.body.appendChild(host);
+
+                // 创建 Shadow Root
+                const shadow = host.attachShadow({{ mode: 'open' }});
+
+                // 注入样式到 Shadow DOM
+                const style = document.createElement('style');
+                style.textContent = `
+                    /* Reset & Base Styles */
+                    * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+                    
+                    .drift-widget-container {{ 
+                        position: fixed; 
+                        top: 20px; 
+                        right: 20px; 
+                        display: flex; 
+                        flex-direction: column; 
+                        align-items: flex-end; 
+                        pointer-events: none; 
+                        width: auto; 
+                        height: auto; 
+                        max-height: 100vh;
+                    }}
+                    
+                    /* Notification Card */
+                    .drift-notification {{
+                        pointer-events: auto;
+                        width: 320px;
+                        background: rgba(255, 255, 255, 0.65);
+                        backdrop-filter: blur(25px) saturate(180%);
+                        -webkit-backdrop-filter: blur(25px) saturate(180%);
+                        border-radius: 16px;
+                        padding: 16px;
+                        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04);
+                        display: flex;
+                        align-items: center;
+                        gap: 12px;
+                        transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+                        transform: translateX(120%);
+                        opacity: 0;
+                        border: 1px solid rgba(255, 255, 255, 0.4);
+                        cursor: pointer;
+                        position: relative;
+                        overflow: hidden;
+                    }}
+                    .drift-notification:hover {{
+                        transform: scale(1.02) translateX(0) !important;
+                        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+                        border-color: rgba(255, 255, 255, 0.9);
+                    }}
+                    /* Mouse Tracking Glow */
+                    .drift-card-glow {{
+                        position: absolute;
+                        top: 0; left: 0; right: 0; bottom: 0;
+                        border-radius: inherit;
+                        pointer-events: none;
+                        z-index: -1;
+                        background: radial-gradient(
+                            600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), 
+                            rgba(255, 255, 255, 0.4), 
+                            transparent 40%
+                        );
+                        opacity: 0;
+                        transition: opacity 0.3s;
+                    }}
+                    .drift-notification:hover .drift-card-glow {{
+                        opacity: 1;
+                    }}
+                    
+                    /* Chat Interface */
+                    .drift-chat-interface {{
+                        pointer-events: auto;
+                        width: 380px;
+                        height: 600px;
+                        background: rgba(255, 255, 255, 0.65);
+                        backdrop-filter: blur(40px) saturate(180%);
+                        -webkit-backdrop-filter: blur(40px) saturate(180%);
+                        border-radius: 20px;
+                        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+                        display: flex;
+                        flex-direction: column;
+                        transform: translateX(120%);
+                        opacity: 0;
+                        transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+                        border: 1px solid rgba(255, 255, 255, 0.4);
+                        position: absolute;
+                        top: 0;
+                        right: 0;
+                        overflow: hidden;
+                    }}
+                    .drift-chat-header {{
+                        padding: 16px 20px;
+                        border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        background: rgba(255, 255, 255, 0.3);
+                    }}
+                    .drift-chat-title {{ font-weight: 600; font-size: 16px; color: #111; }}
+                    .drift-close-btn {{ 
+                        cursor: pointer; padding: 4px; border-radius: 50%; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+                        transition: background 0.2s; color: #666;
+                    }}
+                    .drift-close-btn:hover {{ background: rgba(0,0,0,0.05); color: #000; }}
+                    
+                    .drift-chat-messages {{
+                        flex: 1;
+                        overflow-y: auto;
+                        padding: 20px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 16px;
+                        scroll-behavior: smooth;
+                    }}
+                    /* Custom Scrollbar for Messages */
+                    .drift-chat-messages::-webkit-scrollbar {{
+                        width: 4px;
+                        background: transparent;
+                    }}
+                    .drift-chat-messages::-webkit-scrollbar-track {{
+                        background: transparent;
+                    }}
+                    .drift-chat-messages::-webkit-scrollbar-thumb {{
+                        background: rgba(0, 0, 0, 0.1);
+                        border-radius: 4px;
+                    }}
+                    .drift-chat-messages::-webkit-scrollbar-thumb:hover {{
+                        background: rgba(0, 0, 0, 0.2);
+                    }}
+                    
+                    .drift-message {{
+                        max-width: 85%;
+                        padding: 10px 14px;
+                        border-radius: 12px;
+                        font-size: 14px;
+                        line-height: 1.5;
+                        word-wrap: break-word;
+                    }}
+                    .drift-message.user {{
+                        align-self: flex-end;
+                        background: #007AFF;
+                        color: white;
+                        border-bottom-right-radius: 4px;
+                    }}
+                    .drift-message.assistant {{
+                        align-self: flex-start;
+                        background: rgba(255, 255, 255, 0.4);
+                        color: #111;
+                        border-bottom-left-radius: 4px;
+                    }}
+                    
+                    /* Thinking Animation */
+                    .drift-thinking-container {{
+                        display: flex;
+                        align-items: center;
+                        gap: 4px;
+                        padding: 4px 8px;
+                    }}
+                    .drift-thinking-dot {{
+                        width: 6px;
+                        height: 6px;
+                        background: #666;
+                        border-radius: 50%;
+                        animation: driftPulse 1.4s infinite ease-in-out both;
+                    }}
+                    .drift-thinking-dot:nth-child(1) {{ animation-delay: -0.32s; }}
+                    .drift-thinking-dot:nth-child(2) {{ animation-delay: -0.16s; }}
+                    @keyframes driftPulse {{
+                        0%, 80%, 100% {{ transform: scale(0); opacity: 0.5; }}
+                        40% {{ transform: scale(1); opacity: 1; }}
+                    }}
+
+                    /* Markdown Styles */
+                    .drift-markdown p {{ margin: 0 0 10px 0; }}
+                    .drift-markdown p:last-child {{ margin-bottom: 0; }}
+                    .drift-markdown ul, .drift-markdown ol {{ margin: 0 0 10px 20px; padding: 0; }}
+                    .drift-markdown li {{ margin-bottom: 4px; }}
+                    .drift-markdown code {{ background: rgba(0,0,0,0.06); padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.9em; }}
+                    .drift-markdown pre {{ background: rgba(0,0,0,0.06); padding: 10px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }}
+                    .drift-markdown pre code {{ background: transparent; padding: 0; }}
+                    .drift-markdown h1, .drift-markdown h2, .drift-markdown h3 {{ margin: 16px 0 8px 0; font-weight: 600; line-height: 1.3; }}
+                    .drift-markdown h1 {{ font-size: 1.4em; }}
+                    .drift-markdown h2 {{ font-size: 1.2em; }}
+                    .drift-markdown h3 {{ font-size: 1.1em; }}
+                    .drift-markdown a {{ color: #007AFF; text-decoration: none; }}
+                    .drift-markdown a:hover {{ text-decoration: underline; }}
+                    .drift-markdown table {{ border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 0.9em; }}
+                    .drift-markdown th, .drift-markdown td {{ border: 1px solid rgba(0,0,0,0.1); padding: 6px 10px; text-align: left; }}
+                    .drift-markdown th {{ background: rgba(0,0,0,0.05); }}
+
+                    /* Animation */
+                    @keyframes driftFadeIn {{
+                        from {{ opacity: 0; transform: translateY(10px); }}
+                        to {{ opacity: 1; transform: translateY(0); }}
+                    }}
+                    .drift-fade-in {{
+                        animation: driftFadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+                    }}
+                    @keyframes messageSlideIn {{
+                        from {{ opacity: 0; transform: translateY(10px); }}
+                        to {{ opacity: 1; transform: translateY(0); }}
+                    }}
+                    
+                    .drift-chat-input-area {{
+                        padding: 16px;
+                        border-top: 1px solid rgba(0, 0, 0, 0.05);
+                        background: rgba(255, 255, 255, 0.4);
+                        display: flex;
+                        flex-direction: column;
+                        gap: 12px;
+                        position: relative;
+                        z-index: 10;
+                    }}
+                    .drift-input-wrapper {{
+                        position: relative;
+                        width: 100%;
+                        display: flex;
+                        align-items: flex-end;
+                        background: rgba(255, 255, 255, 0.6);
+                        border-radius: 24px;
+                        border: 1px solid rgba(255, 255, 255, 0.6);
+                        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+                        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+                    }}
+                    .drift-input-wrapper:focus-within {{
+                        background: rgba(255, 255, 255, 0.9);
+                        box-shadow: 0 8px 24px rgba(0, 122, 255, 0.15);
+                        border-color: rgba(0, 122, 255, 0.3);
+                        transform: translateY(-1px);
+                    }}
+                    .drift-chat-input {{
+                        width: 100%;
+                        padding: 12px 46px 12px 16px;
+                        border-radius: 24px;
+                        border: none;
+                        background: transparent;
+                        outline: none;
+                        font-size: 15px;
+                        line-height: 1.5;
+                        resize: none;
+                        min-height: 48px;
+                        max-height: 180px;
+                        scrollbar-width: none;
+                        color: #333;
+                        transition: height 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+                    }}
+                    .drift-chat-input::-webkit-scrollbar {{
+                        display: none;
+                    }}
+                    .drift-send-btn {{
+                        position: absolute;
+                        right: 6px;
+                        bottom: 6px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 50%;
+                        background: #007AFF;
+                        color: white;
+                        border: none;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+                        box-shadow: 0 2px 8px rgba(0, 122, 255, 0.3);
+                        opacity: 0.8;
+                        transform: scale(0.9);
+                    }}
+                    .drift-input-wrapper.has-text .drift-send-btn {{
+                        opacity: 1;
+                        transform: scale(1);
+                        background: #007AFF;
+                    }}
+                    .drift-send-btn:hover {{
+                        transform: scale(1.1) rotate(-10deg);
+                        background: #0063CC;
+                        box-shadow: 0 4px 12px rgba(0, 122, 255, 0.5);
+                    }}
+                    .drift-send-btn:active {{
+                        transform: scale(0.95);
+                    }}
+                    .drift-send-btn svg {{
+                        fill: currentColor;
+                        width: 18px;
+                        height: 18px;
+                    }}
+                    .drift-suggestions {{
+                        height: 24px;
+                        overflow: hidden;
+                        position: relative;
+                        margin-left: 4px;
+                    }}
+                    .drift-suggestion-track {{
+                        display: flex;
+                        flex-direction: column;
+                        transition: transform 0.5s ease;
+                    }}
+                    .drift-suggestion-item {{
+                        height: 24px;
+                        line-height: 24px;
+                        font-size: 13px;
+                        color: #666;
+                        cursor: pointer;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        transition: color 0.2s;
+                    }}
+                    .drift-suggestion-item:hover {{
+                        color: #007AFF;
+                    }}
+                    
+                    /* Minimized Handle */
+                    .drift-minimized-handle {{
+                        pointer-events: auto;
+                        position: absolute;
+                        top: 10px;
+                        right: 0;
+                        width: 8px;
+                        height: 40px;
+                        background: rgba(100, 100, 100, 0.2);
+                        border-top-left-radius: 4px;
+                        border-bottom-left-radius: 4px;
+                        cursor: pointer;
+                        transition: all 0.3s;
+                        backdrop-filter: blur(4px);
+                    }}
+                    .drift-minimized-handle:hover {{
+                        opacity: 0;
+                    }}
+
+                    /* Dark Mode */
+                    @media (prefers-color-scheme: dark) {{
+                        .drift-notification {{ background: rgba(30, 30, 30, 0.65); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                        .drift-chat-interface {{ background: rgba(30, 30, 30, 0.65); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                        .drift-chat-header {{ background: rgba(30, 30, 30, 0.3); border-bottom-color: rgba(255, 255, 255, 0.1); }}
+                        .drift-chat-title {{ color: #f3f4f6; }}
+                        .drift-close-btn {{ color: #aaa; }}
+                        .drift-close-btn:hover {{ background: rgba(255,255,255,0.1); color: #fff; }}
+                        .drift-message.assistant {{ background: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                        .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.6); border-top-color: rgba(255, 255, 255, 0.1); }}
+                        .drift-chat-input {{ background: rgba(0, 0, 0, 0.2); border-color: rgba(255, 255, 255, 0.1); color: white; }}
+                        .drift-chat-input:focus {{ background: rgba(0, 0, 0, 0.4); }}
+                        
+                        .drift-markdown code {{ background: rgba(255,255,255,0.15); }}
+                        .drift-markdown pre {{ background: rgba(255,255,255,0.1); }}
+                        .drift-markdown th, .drift-markdown td {{ border-color: rgba(255,255,255,0.1); }}
+                        .drift-markdown th {{ background: rgba(255,255,255,0.1); }}
+                        .drift-markdown a {{ color: #5AC8FA; }}
+
+                        .drift-chat-messages::-webkit-scrollbar-thumb {{ background: rgba(255, 255, 255, 0.15); }}
+                        .drift-chat-messages::-webkit-scrollbar-thumb:hover {{ background: rgba(255, 255, 255, 0.25); }}
+                    }}
+                `;
+                shadow.appendChild(style);
 
                 const root = document.createElement('div');
-                root.id = 'drift-widget-root';
                 root.className = 'drift-widget-container';
-                document.body.appendChild(root);
+                shadow.appendChild(root);
 
                 // --- Notification UI ---
                 const notification = document.createElement('div');
@@ -1140,20 +1205,20 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     notification.style.opacity = '1';
                 }});
 
-                const startAutoHide = () => {{
+                const startAutoHide = (delay = 5000) => {{
                     clearTimeout(autoHideTimer);
                     autoHideTimer = setTimeout(() => {{
                         if (!isHovered && chatInterface.style.opacity !== '1') {{
                             notification.style.transform = 'translateX(120%)';
                             notification.style.opacity = '0';
                         }}
-                    }}, 5000);
+                    }}, delay);
                 }};
 
-                startAutoHide();
+                startAutoHide(5000);
 
                 notification.addEventListener('mouseenter', () => {{ isHovered = true; clearTimeout(autoHideTimer); }});
-                notification.addEventListener('mouseleave', () => {{ isHovered = false; startAutoHide(); }});
+                notification.addEventListener('mouseleave', () => {{ isHovered = false; startAutoHide(1000); }});
 
                 // 打开聊天
                 const openChat = () => {{
@@ -1179,7 +1244,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                      if (chatInterface.style.opacity !== '1') {{
                         notification.style.transform = 'translateX(0)';
                         notification.style.opacity = '1';
-                        startAutoHide();
+                        startAutoHide(1000);
                      }}
                 }});
 
@@ -1221,6 +1286,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                                         .replace(/'/g, "&#039;");
                     appendMessage('user', escapedText);
                     input.value = '';
+                    input.style.height = '48px'; // Reset height
                     
                     // 准备 AI 回复容器 (Thinking Animation)
                     currentAssistantMessage = appendMessage('assistant', `
@@ -1240,6 +1306,20 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         context: pageContext
                     }});
                 }};
+                
+                // Auto-expand textarea
+                const inputWrapper = chatInterface.querySelector('.drift-input-wrapper');
+                
+                input.addEventListener('input', function() {{
+                    this.style.height = 'auto';
+                    this.style.height = (this.scrollHeight) + 'px';
+                    if (this.value === '') {{
+                        this.style.height = '48px';
+                        inputWrapper.classList.remove('has-text');
+                    }} else {{
+                        inputWrapper.classList.add('has-text');
+                    }}
+                }});
 
                 input.addEventListener('keydown', (e) => {{
                     if (e.key === 'Enter' && !e.shiftKey) {{
@@ -1248,7 +1328,12 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     }}
                 }});
                 
-                sendBtn.addEventListener('click', sendMessage);
+                const handleSend = () => {{
+                     sendMessage();
+                     inputWrapper.classList.remove('has-text');
+                }};
+                
+                sendBtn.addEventListener('click', handleSend);
 
                 // 监听后端回复（一次性接收完整 HTML）
                 window.__TAURI__.event.listen('webview-ai-response', (event) => {{
@@ -1257,13 +1342,21 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         currentAssistantMessage.innerHTML = event.payload;
                         // 添加 Markdown 样式类
                         currentAssistantMessage.classList.add('drift-markdown');
-                        // 添加淡入动画
-                        currentAssistantMessage.classList.add('drift-fade-in');
+                        // 添加淡入动画 (Slide up)
+                        currentAssistantMessage.style.animation = 'messageSlideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards';
                         
                         messagesContainer.scrollTop = messagesContainer.scrollHeight;
                         currentAssistantMessage = null;
                     }}
                 }});
+                
+                // MutationObserver to ensure host stays
+                const observer = new MutationObserver(() => {{
+                    if (!document.getElementById('drift-widget-host')) {{
+                        document.body.appendChild(host);
+                    }}
+                }});
+                observer.observe(document.body, {{ childList: true }});
 
             }})();
             // --- 通知弹窗逻辑结束 ---
