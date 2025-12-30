@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use std::io::Write;
 use futures_util::StreamExt;
 use base64::prelude::*;
+use pulldown_cmark::{Parser, Options, html};
 
 // 用于生成唯一的webview标签
 static WINDOW_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -531,9 +532,11 @@ pub async fn send_webview_chat_message(
         {
             Ok(response) => {
                 if !response.status().is_success() {
-                    let _ = window.emit("webview-ai-chunk", format!("Error: API returned status {}", response.status()));
+                    let _ = window.emit("webview-ai-response", format!("<p class='error'>Error: API returned status {}</p>", response.status()));
                 } else {
                     let mut stream = response.bytes_stream();
+                    let mut full_content = String::new();
+
                     while let Some(item) = stream.next().await {
                         if let Ok(chunk) = item {
                             let s = String::from_utf8_lossy(&chunk);
@@ -545,21 +548,33 @@ pub async fn send_webview_chat_message(
                                         if let Some(content) = json["choices"][0]["delta"]["content"].as_str() {
                                             print!("{}", content);
                                             let _ = std::io::stdout().flush();
-                                            let _ = window.emit("webview-ai-chunk", content);
+                                            full_content.push_str(content);
                                         }
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Convert Markdown to HTML
+                    let mut options = Options::empty();
+                    options.insert(Options::ENABLE_TABLES);
+                    options.insert(Options::ENABLE_FOOTNOTES);
+                    options.insert(Options::ENABLE_STRIKETHROUGH);
+                    options.insert(Options::ENABLE_TASKLISTS);
+                    
+                    let parser = Parser::new_ext(&full_content, options);
+                    let mut html_output = String::new();
+                    html::push_html(&mut html_output, parser);
+
+                    let _ = window.emit("webview-ai-response", html_output);
                 }
             }
             Err(e) => {
-                let _ = window.emit("webview-ai-chunk", format!("Error sending request: {}", e));
+                let _ = window.emit("webview-ai-response", format!("<p class='error'>Error sending request: {}</p>", e));
             }
         }
         println!("\n[Webview AI] 回复结束\n");
-        let _ = window.emit("webview-ai-done", ());
     });
 
     Ok(())
@@ -777,9 +792,9 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             pointer-events: auto;
                             width: 380px;
                             height: 600px;
-                            background: rgba(255, 255, 255, 0.95);
-                            backdrop-filter: blur(30px);
-                            -webkit-backdrop-filter: blur(30px);
+                            background: rgba(255, 255, 255, 0.85);
+                            backdrop-filter: blur(40px);
+                            -webkit-backdrop-filter: blur(40px);
                             border-radius: 20px;
                             box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
                             display: flex;
@@ -799,7 +814,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             display: flex;
                             justify-content: space-between;
                             align-items: center;
-                            background: rgba(255, 255, 255, 0.5);
+                            background: rgba(255, 255, 255, 0.3);
                         }}
                         .drift-chat-title {{ font-weight: 600; font-size: 16px; color: #111; }}
                         .drift-close-btn {{ 
@@ -833,15 +848,42 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         }}
                         .drift-message.assistant {{
                             align-self: flex-start;
-                            background: rgba(0, 0, 0, 0.05);
+                            background: rgba(255, 255, 255, 0.4);
                             color: #111;
                             border-bottom-left-radius: 4px;
+                        }}
+                        
+                        /* Markdown Styles */
+                        .drift-markdown p {{ margin: 0 0 10px 0; }}
+                        .drift-markdown p:last-child {{ margin-bottom: 0; }}
+                        .drift-markdown ul, .drift-markdown ol {{ margin: 0 0 10px 20px; padding: 0; }}
+                        .drift-markdown li {{ margin-bottom: 4px; }}
+                        .drift-markdown code {{ background: rgba(0,0,0,0.06); padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.9em; }}
+                        .drift-markdown pre {{ background: rgba(0,0,0,0.06); padding: 10px; border-radius: 8px; overflow-x: auto; margin: 10px 0; }}
+                        .drift-markdown pre code {{ background: transparent; padding: 0; }}
+                        .drift-markdown h1, .drift-markdown h2, .drift-markdown h3 {{ margin: 16px 0 8px 0; font-weight: 600; line-height: 1.3; }}
+                        .drift-markdown h1 {{ font-size: 1.4em; }}
+                        .drift-markdown h2 {{ font-size: 1.2em; }}
+                        .drift-markdown h3 {{ font-size: 1.1em; }}
+                        .drift-markdown a {{ color: #007AFF; text-decoration: none; }}
+                        .drift-markdown a:hover {{ text-decoration: underline; }}
+                        .drift-markdown table {{ border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 0.9em; }}
+                        .drift-markdown th, .drift-markdown td {{ border: 1px solid rgba(0,0,0,0.1); padding: 6px 10px; text-align: left; }}
+                        .drift-markdown th {{ background: rgba(0,0,0,0.05); }}
+
+                        /* Animation */
+                        @keyframes driftFadeIn {{
+                            from {{ opacity: 0; transform: translateY(10px); }}
+                            to {{ opacity: 1; transform: translateY(0); }}
+                        }}
+                        .drift-fade-in {{
+                            animation: driftFadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
                         }}
                         
                         .drift-chat-input-area {{
                             padding: 16px;
                             border-top: 1px solid rgba(0, 0, 0, 0.05);
-                            background: rgba(255, 255, 255, 0.8);
+                            background: rgba(255, 255, 255, 0.6);
                         }}
                         .drift-chat-input {{
                             width: 100%;
@@ -878,23 +920,27 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                             backdrop-filter: blur(4px);
                         }}
                         .drift-minimized-handle:hover {{
-                            width: 12px;
-                            background: rgba(0, 122, 255, 0.6);
-                            box-shadow: 0 0 10px rgba(0, 122, 255, 0.4);
+                            opacity: 0;
                         }}
 
                         /* Dark Mode */
                         @media (prefers-color-scheme: dark) {{
                             .drift-notification {{ background: rgba(30, 30, 30, 0.85); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-interface {{ background: rgba(30, 30, 30, 0.95); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-header {{ background: rgba(30, 30, 30, 0.5); border-bottom-color: rgba(255, 255, 255, 0.1); }}
+                            .drift-chat-interface {{ background: rgba(30, 30, 30, 0.85); border-color: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
+                            .drift-chat-header {{ background: rgba(30, 30, 30, 0.3); border-bottom-color: rgba(255, 255, 255, 0.1); }}
                             .drift-chat-title {{ color: #f3f4f6; }}
                             .drift-close-btn {{ color: #aaa; }}
                             .drift-close-btn:hover {{ background: rgba(255,255,255,0.1); color: #fff; }}
                             .drift-message.assistant {{ background: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
-                            .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.8); border-top-color: rgba(255, 255, 255, 0.1); }}
+                            .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.6); border-top-color: rgba(255, 255, 255, 0.1); }}
                             .drift-chat-input {{ background: rgba(0, 0, 0, 0.2); border-color: rgba(255, 255, 255, 0.1); color: white; }}
                             .drift-chat-input:focus {{ background: rgba(0, 0, 0, 0.4); }}
+                            
+                            .drift-markdown code {{ background: rgba(255,255,255,0.15); }}
+                            .drift-markdown pre {{ background: rgba(255,255,255,0.1); }}
+                            .drift-markdown th, .drift-markdown td {{ border-color: rgba(255,255,255,0.1); }}
+                            .drift-markdown th {{ background: rgba(255,255,255,0.1); }}
+                            .drift-markdown a {{ color: #5AC8FA; }}
                         }}
                     `;
                     document.head.appendChild(style);
@@ -914,7 +960,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 notification.innerHTML = `
                     <img style="width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);" src="data:image/png;base64,{icon_b64}" />
                     <div style="flex: 1; min-width: 0;">
-                        <div style="font-weight: 600; font-size: 14px; margin-bottom: 2px; line-height: 1.2;">Drift AI</div>
+                        <div style="font-weight: 600; font-size: 14px; margin-bottom: 2px; line-height: 1.2;">Drift</div>
                         <div style="font-size: 13px; opacity: 0.8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;">
                             Opened: ${{document.title || window.location.hostname}}
                         </div>
@@ -928,7 +974,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 chatInterface.className = 'drift-chat-interface';
                 chatInterface.innerHTML = `
                     <div class="drift-chat-header">
-                        <div class="drift-chat-title">Drift AI</div>
+                        <div class="drift-chat-title">Drift</div>
                         <div class="drift-close-btn">×</div>
                     </div>
                     <div class="drift-chat-messages">
@@ -1043,19 +1089,19 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     }}
                 }});
 
-                // 监听后端流式回复
-                window.__TAURI__.event.listen('webview-ai-chunk', (event) => {{
+                // 监听后端回复（一次性接收完整 HTML）
+                window.__TAURI__.event.listen('webview-ai-response', (event) => {{
                     if (currentAssistantMessage) {{
-                        if (currentAssistantMessage.textContent === 'Thinking...') {{
-                            currentAssistantMessage.textContent = '';
-                        }}
-                        currentAssistantMessage.textContent += event.payload;
+                        // 替换 Loading 状态
+                        currentAssistantMessage.innerHTML = event.payload;
+                        // 添加 Markdown 样式类
+                        currentAssistantMessage.classList.add('drift-markdown');
+                        // 添加淡入动画
+                        currentAssistantMessage.classList.add('drift-fade-in');
+                        
                         messagesContainer.scrollTop = messagesContainer.scrollHeight;
+                        currentAssistantMessage = null;
                     }}
-                }});
-
-                window.__TAURI__.event.listen('webview-ai-done', () => {{
-                    currentAssistantMessage = null;
                 }});
 
             }})();
