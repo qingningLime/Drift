@@ -453,17 +453,31 @@ pub async fn log_user_action(source: String, action: String, details: serde_json
 // 处理新窗口请求的命令
 #[tauri::command]
 pub async fn handle_new_window(app_handle: tauri::AppHandle, url: String, base_url: Option<String>) -> Result<String, String> {
+    let url = url.trim().to_string();
     println!("处理新窗口请求: {} (base: {:?})", url, base_url);
+
+    if url.is_empty() {
+        return Ok("ignored".to_string());
+    }
+    let lower = url.to_lowercase();
+    if lower == "about:blank"
+        || lower.starts_with("about:")
+        || lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+    {
+        return Ok("ignored".to_string());
+    }
     
     // 尝试解析 URL
     let resolved_url = match url::Url::parse(&url) {
-        Ok(u) => u.to_string(),
+        Ok(u) => u,
         Err(url::ParseError::RelativeUrlWithoutBase) => {
             // 如果是相对路径，尝试结合 base_url 解析
             if let Some(base) = base_url {
                 match url::Url::parse(&base) {
                     Ok(base_u) => match base_u.join(&url) {
-                        Ok(u) => u.to_string(),
+                        Ok(u) => u,
                         Err(e) => return Err(format!("Failed to resolve relative URL: {}", e)),
                     },
                     Err(e) => return Err(format!("Invalid base URL: {}", e)),
@@ -475,8 +489,13 @@ pub async fn handle_new_window(app_handle: tauri::AppHandle, url: String, base_u
         Err(e) => return Err(format!("Invalid URL: {}", e)),
     };
 
-    println!("解析后的 URL: {}", resolved_url);
-    create_webview(app_handle, resolved_url).await
+    if resolved_url.scheme() != "http" && resolved_url.scheme() != "https" {
+        return Ok("ignored".to_string());
+    }
+
+    let resolved_url_str = resolved_url.to_string();
+    println!("解析后的 URL: {}", resolved_url_str);
+    create_webview(app_handle, resolved_url_str).await
 }
 
 // 发送 Webview 内的 AI 对话消息
@@ -710,22 +729,94 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 if (!window.__DRIFT_WINDOW_OPEN_PATCHED) {{
                     window.__DRIFT_WINDOW_OPEN_PATCHED = true;
                     window.open = function(url, target, features) {{
+                        let strUrl = '';
+                        try {{ strUrl = url ? url.toString() : ''; }} catch (_) {{ try {{ strUrl = String(url); }} catch (_) {{ strUrl = ''; }} }}
                         invoke('log_user_action', {{
                             source: '{webview_label}',
                             action: 'window_open',
                             details: {{
-                                url: url ? url.toString() : "",
+                                url: strUrl || "",
                                 target: target,
                                 features: features
                             }}
                         }});
                         
-                        console.log("拦截到window.open调用:", url, target);
-                        invoke('handle_new_window', {{ 
-                            url: url ? url.toString() : "",
-                            baseUrl: window.location.href 
-                        }});
-                        return null;
+                        const isBlankLike = (u) => {{
+                            if (!u) return true;
+                            const s = String(u).trim().toLowerCase();
+                            return !s || s === 'about:blank' || s.startsWith('about:') || s.startsWith('javascript:') || s.startsWith('data:') || s.startsWith('blob:');
+                        }};
+
+                        const openNow = (u) => {{
+                            const s = (u || '').toString();
+                            if (isBlankLike(s)) return;
+                            invoke('handle_new_window', {{
+                                url: s,
+                                baseUrl: window.location.href
+                            }});
+                        }};
+
+                        const makeFakeWindow = (initialUrl) => {{
+                            let last = initialUrl || '';
+                            const locObj = {{}};
+                            Object.defineProperty(locObj, 'href', {{
+                                get() {{ return last; }},
+                                set(v) {{
+                                    try {{
+                                        const next = v ? v.toString() : '';
+                                        last = next;
+                                        openNow(next);
+                                    }} catch (_) {{}}
+                                }}
+                            }});
+                            locObj.assign = (v) => {{ try {{ locObj.href = v; }} catch (_) {{}} }};
+                            locObj.replace = (v) => {{ try {{ locObj.href = v; }} catch (_) {{}} }};
+                            locObj.toString = () => last;
+
+                            const base = {{
+                                closed: false,
+                                close() {{ this.closed = true; }},
+                                focus() {{}},
+                                blur() {{}}
+                            }};
+
+                            Object.defineProperty(base, 'location', {{
+                                get() {{ return locObj; }},
+                                set(v) {{
+                                    try {{
+                                        const next = v ? v.toString() : '';
+                                        last = next;
+                                        openNow(next);
+                                    }} catch (_) {{}}
+                                }}
+                            }});
+
+                            const docObj = {{
+                                open() {{}},
+                                close() {{}},
+                                write() {{}}
+                            }};
+
+                            return new Proxy(base, {{
+                                get(t, p) {{
+                                    if (p === 'document') return docObj;
+                                    if (p in t) return t[p];
+                                    return undefined;
+                                }},
+                                set(t, p, v) {{
+                                    try {{ t[p] = v; }} catch (_) {{}}
+                                    return true;
+                                }}
+                            }});
+                        }};
+
+                        console.log("拦截到window.open调用:", strUrl, target);
+
+                        if (!isBlankLike(strUrl)) {{
+                            openNow(strUrl);
+                        }}
+
+                        return makeFakeWindow(strUrl);
                     }};
                 }}
                 
