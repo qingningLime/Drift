@@ -642,9 +642,6 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
         let js_script = format!(r#"
         (function() {{
             {cookie_inject_script}
-            if (window.__DRIFT_MONITOR_INSTALLED) return;
-            window.__DRIFT_MONITOR_INSTALLED = true;
-
             const invoke = (cmd, payload) => {{
                 try {{
                     const core = window.__TAURI__ && window.__TAURI__.core;
@@ -655,149 +652,156 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 return Promise.resolve();
             }};
 
-            if (!window.__DRIFT_SCROLL_GUARD) {{
-                window.__DRIFT_SCROLL_GUARD = true;
-                const guardWheel = (e) => {{
-                    try {{
-                        if (e && e.__DRIFT_GUARDED) return;
-                        const path = e.composedPath ? e.composedPath() : [];
-                        let inWidget = false;
-                        for (const n of path) {{
-                            if (n && n.id === 'drift-widget-host') {{
-                                inWidget = true;
-                                break;
+            if (!window.__DRIFT_MONITOR_INSTALLED) {{
+                window.__DRIFT_MONITOR_INSTALLED = true;
+
+                if (!window.__DRIFT_SCROLL_GUARD) {{
+                    window.__DRIFT_SCROLL_GUARD = true;
+                    const guardWheel = (e) => {{
+                        try {{
+                            if (e && e.__DRIFT_GUARDED) return;
+                            const path = e.composedPath ? e.composedPath() : [];
+                            let inWidget = false;
+                            for (const n of path) {{
+                                if (n && n.id === 'drift-widget-host') {{
+                                    inWidget = true;
+                                    break;
+                                }}
                             }}
-                        }}
-                        if (!inWidget) return;
-                        if (!window.__DRIFT_CHAT_OPEN) return;
+                            if (!inWidget) return;
+                            if (!window.__DRIFT_CHAT_OPEN) return;
 
-                        if (!e.cancelable) return;
+                            if (!e.cancelable) return;
 
-                        let targetInput = null;
-                        let targetMessages = null;
-                        for (const n of path) {{
-                            if (!n || !n.classList) continue;
-                            if (!targetInput && n.classList.contains('drift-chat-input')) targetInput = n;
-                            if (!targetMessages && n.classList.contains('drift-chat-messages')) targetMessages = n;
-                        }}
+                            let targetInput = null;
+                            let targetMessages = null;
+                            for (const n of path) {{
+                                if (!n || !n.classList) continue;
+                                if (!targetInput && n.classList.contains('drift-chat-input')) targetInput = n;
+                                if (!targetMessages && n.classList.contains('drift-chat-messages')) targetMessages = n;
+                            }}
 
-                        const deltaY = e.deltaY || 0;
-                        const deltaX = e.deltaX || 0;
+                            const deltaY = e.deltaY || 0;
+                            const deltaX = e.deltaX || 0;
 
-                        const scrollElem = (el) => {{
-                            if (!el) return false;
-                            const beforeTop = el.scrollTop;
-                            const beforeLeft = el.scrollLeft;
-                            if (deltaY) el.scrollTop += deltaY;
-                            if (deltaX) el.scrollLeft += deltaX;
-                            return el.scrollTop !== beforeTop || el.scrollLeft !== beforeLeft;
-                        }};
+                            const scrollElem = (el) => {{
+                                if (!el) return false;
+                                const beforeTop = el.scrollTop;
+                                const beforeLeft = el.scrollLeft;
+                                if (deltaY) el.scrollTop += deltaY;
+                                if (deltaX) el.scrollLeft += deltaX;
+                                return el.scrollTop !== beforeTop || el.scrollLeft !== beforeLeft;
+                            }};
 
-                        const scroller = targetMessages || window.__DRIFT_SCROLL_CONTAINER;
-                        const didScrollInput = targetInput && targetInput.scrollHeight > targetInput.clientHeight && scrollElem(targetInput);
-                        const didScrollMessages = !didScrollInput && scrollElem(scroller);
+                            const scroller = targetMessages || window.__DRIFT_SCROLL_CONTAINER;
+                            const didScrollInput = targetInput && targetInput.scrollHeight > targetInput.clientHeight && scrollElem(targetInput);
+                            const didScrollMessages = !didScrollInput && scrollElem(scroller);
 
-                        if (didScrollInput || didScrollMessages) {{
-                            try {{ e.__DRIFT_GUARDED = true; }} catch (_) {{}}
-                            e.preventDefault();
-                            e.stopImmediatePropagation();
-                        }}
-                    }} catch (_) {{}}
-                }};
-                window.addEventListener('wheel', guardWheel, {{ capture: true, passive: false }});
-            }}
-            // 重写window.open方法
-            const originalOpen = window.open;
-            window.open = function(url, target, features) {{
-                // 在阻止默认行为前记录信息
-                invoke('log_user_action', {{
-                    source: '{webview_label}',
-                    action: 'window_open',
-                    details: {{
-                        url: url ? url.toString() : "",
-                        target: target,
-                        features: features
-                    }}
-                }});
-                
-                console.log("拦截到window.open调用:", url, target);
-                // 通过Tauri IPC通知后端，并传递当前页面URL作为base_url
-                invoke('handle_new_window', {{ 
-                    url: url ? url.toString() : "",
-                    baseUrl: window.location.href 
-                }});
-                return null; // 阻止默认行为
-            }};
-            
-            // 特别监控所有链接点击，包括那些会导致页面跳转的链接 - 核心实现
-            document.addEventListener('click', function(e) {{
-                const link = e.target.closest('a[href]');
-                if (link) {{
-                    // 在preventDefault之前记录链接信息
-                    invoke('log_user_action', {{
-                        source: '{webview_label}',
-                        action: 'webview_link_click',
-                        details: {{
-                            href: link.href,
-                            target: link.target || '_self',
-                            text: link.textContent.substring(0, 100)
-                        }}
-                    }});
-                    
-                    // 处理新窗口打开的链接
-                    if (link.target === '_blank') {{
-                        e.preventDefault();
-                        console.log("拦截到新窗口链接点击:", link.href);
+                            if (didScrollInput || didScrollMessages) {{
+                                try {{ e.__DRIFT_GUARDED = true; }} catch (_) {{}}
+                                e.preventDefault();
+                                e.stopImmediatePropagation();
+                            }}
+                        }} catch (_) {{}}
+                    }};
+                    window.addEventListener('wheel', guardWheel, {{ capture: true, passive: false }});
+                }}
+
+                if (!window.__DRIFT_WINDOW_OPEN_PATCHED) {{
+                    window.__DRIFT_WINDOW_OPEN_PATCHED = true;
+                    window.open = function(url, target, features) {{
+                        invoke('log_user_action', {{
+                            source: '{webview_label}',
+                            action: 'window_open',
+                            details: {{
+                                url: url ? url.toString() : "",
+                                target: target,
+                                features: features
+                            }}
+                        }});
+                        
+                        console.log("拦截到window.open调用:", url, target);
                         invoke('handle_new_window', {{ 
-                            url: link.href,
+                            url: url ? url.toString() : "",
                             baseUrl: window.location.href 
                         }});
-                    }}
+                        return null;
+                    }};
                 }}
-            }}, true); // 使用捕获阶段确保在默认行为前捕获
-            
-            // 监控所有点击事件并报告给主应用
-            document.addEventListener('click', function(e) {{
-                invoke('log_user_action', {{
-                    source: '{webview_label}',
-                    action: 'webview_click',
-                    details: {{
-                        targetType: e.target.tagName,
-                        targetClass: e.target.className || null,
-                        targetId: e.target.id || null,
-                        x: e.clientX,
-                        y: e.clientY
-                    }}
-                }});
-            }});
-            
-            // 监控表单提交
-            document.addEventListener('submit', function(e) {{
-                invoke('log_user_action', {{
-                    source: '{webview_label}',
-                    action: 'webview_form_submit',
-                    details: {{
-                        formId: e.target.id || null,
-                        action: e.target.action || null,
-                        method: e.target.method || null
-                    }}
-                }});
                 
-                // 如果表单会在新窗口打开，阻止并使用我们的方法处理
-                if (e.target.target === '_blank') {{
-                    e.preventDefault();
-                    const formData = new FormData(e.target);
-                    const params = new URLSearchParams(formData).toString();
-                    const action = e.target.action || window.location.href;
-                    const url = action + (params ? (action.includes('?') ? '&' : '?') + params : '');
-                    invoke('handle_new_window', {{ 
-                        url: url,
-                        baseUrl: window.location.href 
+                if (!window.__DRIFT_LINK_CAPTURED) {{
+                    window.__DRIFT_LINK_CAPTURED = true;
+                    document.addEventListener('click', function(e) {{
+                        const link = e.target.closest('a[href]');
+                        if (link) {{
+                            invoke('log_user_action', {{
+                                source: '{webview_label}',
+                                action: 'webview_link_click',
+                                details: {{
+                                    href: link.href,
+                                    target: link.target || '_self',
+                                    text: link.textContent.substring(0, 100)
+                                }}
+                            }});
+                            
+                            if (link.target === '_blank') {{
+                                e.preventDefault();
+                                console.log("拦截到新窗口链接点击:", link.href);
+                                invoke('handle_new_window', {{ 
+                                    url: link.href,
+                                    baseUrl: window.location.href 
+                                }});
+                            }}
+                        }}
+                    }}, true);
+                }}
+                
+                if (!window.__DRIFT_CLICK_LOGGER) {{
+                    window.__DRIFT_CLICK_LOGGER = true;
+                    document.addEventListener('click', function(e) {{
+                        invoke('log_user_action', {{
+                            source: '{webview_label}',
+                            action: 'webview_click',
+                            details: {{
+                                targetType: e.target.tagName,
+                                targetClass: e.target.className || null,
+                                targetId: e.target.id || null,
+                                x: e.clientX,
+                                y: e.clientY
+                            }}
+                        }});
                     }});
                 }}
-            }});
-            
-            console.log("监控脚本注入成功");
+                
+                if (!window.__DRIFT_SUBMIT_MONITOR) {{
+                    window.__DRIFT_SUBMIT_MONITOR = true;
+                    document.addEventListener('submit', function(e) {{
+                        invoke('log_user_action', {{
+                            source: '{webview_label}',
+                            action: 'webview_form_submit',
+                            details: {{
+                                formId: e.target.id || null,
+                                action: e.target.action || null,
+                                method: e.target.method || null
+                            }}
+                        }});
+                        
+                        if (e.target.target === '_blank') {{
+                            e.preventDefault();
+                            const formData = new FormData(e.target);
+                            const params = new URLSearchParams(formData).toString();
+                            const action = e.target.action || window.location.href;
+                            const url = action + (params ? (action.includes('?') ? '&' : '?') + params : '');
+                            invoke('handle_new_window', {{ 
+                                url: url,
+                                baseUrl: window.location.href 
+                            }});
+                        }}
+                    }});
+                }}
+                
+                console.log("监控脚本注入成功");
+            }}
 
             // --- 通知弹窗逻辑开始 ---
             const installWidget = () => {{
@@ -819,14 +823,17 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 if (!host) {{
                     host = document.createElement('div');
                     host.id = 'drift-widget-host';
-                    host.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;';
+                    host.style.cssText = 'position: fixed; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; z-index: 2147483647; pointer-events: none;';
                 }}
                 window.__DRIFT_WIDGET_HOST = host;
                 if (host.parentNode !== document.body) document.body.appendChild(host);
-                if (host.shadowRoot) return;
-
-                // 创建 Shadow Root
-                const shadow = host.attachShadow({{ mode: 'open' }});
+                let shadow = host.shadowRoot;
+                if (shadow) {{
+                    const existing = shadow.querySelector('.drift-widget-container');
+                    if (existing) return;
+                }} else {{
+                    shadow = host.attachShadow({{ mode: 'open' }});
+                }}
 
                 // 注入样式到 Shadow DOM
                 const style = document.createElement('style');
@@ -1041,37 +1048,36 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         position: relative;
                         width: 100%;
                         display: flex;
-                        align-items: flex-end;
-                        background: rgba(255, 255, 255, 0.55);
-                        backdrop-filter: blur(18px) saturate(180%);
-                        -webkit-backdrop-filter: blur(18px) saturate(180%);
+                        align-items: center;
+                        background: rgba(255, 255, 255, 0.72);
+                        backdrop-filter: blur(22px) saturate(180%);
+                        -webkit-backdrop-filter: blur(22px) saturate(180%);
                         border-radius: 24px;
-                        border: 1px solid rgba(255, 255, 255, 0.6);
-                        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
-                        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+                        border: 1px solid rgba(0, 0, 0, 0.08);
+                        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04), 0 12px 30px rgba(0, 0, 0, 0.06);
+                        transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
                     }}
                     .drift-input-wrapper:focus-within {{
-                        background: rgba(255, 255, 255, 0.9);
-                        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
-                        border-color: rgba(0, 0, 0, 0.08);
+                        background: rgba(255, 255, 255, 0.82);
+                        border-color: rgba(0, 122, 255, 0.35);
+                        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04), 0 14px 34px rgba(0, 0, 0, 0.08);
                     }}
                     .drift-chat-input {{
                         width: 100%;
-                        padding: 12px 46px 12px 16px;
+                        padding: 14px 48px 14px 16px;
                         border-radius: 24px;
                         border: none;
                         background: transparent;
                         outline: none;
-                        font-size: 15px;
-                        line-height: 1.5;
+                        font-size: 14.5px;
+                        line-height: 20px;
                         resize: none;
                         min-height: 48px;
                         height: 48px;
                         max-height: 180px;
                         overflow-y: hidden;
                         scrollbar-width: none;
-                        color: #333;
-                        transition: height 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+                        color: #111;
                     }}
                     .drift-chat-input::-webkit-scrollbar {{
                         display: none;
@@ -1083,27 +1089,26 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         width: 36px;
                         height: 36px;
                         border-radius: 50%;
-                        background: #007AFF;
-                        color: white;
+                        background: rgba(0, 0, 0, 0.06);
+                        color: rgba(0, 0, 0, 0.35);
                         border: none;
                         cursor: pointer;
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-                        box-shadow: 0 2px 8px rgba(0, 122, 255, 0.3);
-                        opacity: 0.8;
-                        transform: scale(0.9);
+                        transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease, color 0.2s ease;
+                        box-shadow: none;
+                        opacity: 0.9;
+                        transform: scale(1);
                     }}
                     .drift-input-wrapper.has-text .drift-send-btn {{
                         opacity: 1;
                         transform: scale(1);
-                        background: #007AFF;
+                        background: rgba(0, 122, 255, 0.95);
+                        color: rgba(255, 255, 255, 0.98);
                     }}
                     .drift-send-btn:hover {{
-                        transform: scale(1.1) rotate(-10deg);
-                        background: #0063CC;
-                        box-shadow: 0 4px 12px rgba(0, 122, 255, 0.5);
+                        opacity: 1;
                     }}
                     .drift-send-btn:active {{
                         transform: scale(0.95);
@@ -1168,8 +1173,11 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         .drift-close-btn:hover {{ background: rgba(255,255,255,0.1); color: #fff; }}
                         .drift-message.assistant {{ background: rgba(255, 255, 255, 0.1); color: #f3f4f6; }}
                         .drift-chat-input-area {{ background: rgba(30, 30, 30, 0.6); border-top-color: rgba(255, 255, 255, 0.1); }}
-                        .drift-chat-input {{ background: rgba(0, 0, 0, 0.2); border-color: rgba(255, 255, 255, 0.1); color: white; }}
-                        .drift-chat-input:focus {{ background: rgba(0, 0, 0, 0.4); }}
+                        .drift-input-wrapper {{ background: rgba(0, 0, 0, 0.22); border-color: rgba(255, 255, 255, 0.12); }}
+                        .drift-input-wrapper:focus-within {{ border-color: rgba(90, 200, 250, 0.45); }}
+                        .drift-chat-input {{ color: rgba(255, 255, 255, 0.92); }}
+                        .drift-send-btn {{ background: rgba(255, 255, 255, 0.10); color: rgba(255, 255, 255, 0.45); }}
+                        .drift-input-wrapper.has-text .drift-send-btn {{ background: rgba(90, 200, 250, 0.95); color: rgba(0, 0, 0, 0.9); }}
                         
                         .drift-markdown code {{ background: rgba(255,255,255,0.15); }}
                         .drift-markdown pre {{ background: rgba(255,255,255,0.1); }}
@@ -1245,6 +1253,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 let autoHideTimer;
                 const messagesContainer = chatInterface.querySelector('.drift-chat-messages');
                 const input = chatInterface.querySelector('.drift-chat-input');
+                const inputWrapper = chatInterface.querySelector('.drift-input-wrapper');
                 const closeBtn = chatInterface.querySelector('.drift-chat-header .drift-close-btn');
                 const sendBtn = chatInterface.querySelector('.drift-send-btn');
                 const suggestionTrack = chatInterface.querySelector('.drift-suggestion-track');
@@ -1388,6 +1397,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     input.value = '';
                     input.style.height = '48px';
                     input.style.overflowY = 'hidden';
+                    inputWrapper.classList.remove('has-text');
                     
                     // 准备 AI 回复容器 (Thinking Animation)
                     currentAssistantMessage = appendMessage('assistant', `
@@ -1409,14 +1419,17 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 }};
                 
                 // Auto-expand textarea
-                const inputWrapper = chatInterface.querySelector('.drift-input-wrapper');
-                
                 const MIN_INPUT_HEIGHT = 48;
                 const MAX_INPUT_HEIGHT = 160;
                 let resizeRaf = 0;
                 const resizeInput = () => {{
                     if (resizeRaf) cancelAnimationFrame(resizeRaf);
                     resizeRaf = requestAnimationFrame(() => {{
+                        if (!input.value) {{
+                            input.style.height = `${{MIN_INPUT_HEIGHT}}px`;
+                            input.style.overflowY = 'hidden';
+                            return;
+                        }}
                         input.style.height = 'auto';
                         const next = Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, input.scrollHeight));
                         input.style.height = `${{next}}px`;
@@ -1478,7 +1491,26 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 }}
 
             }};
-            installWidget();
+            try {{ installWidget(); }} catch (_) {{}}
+            if (!window.__DRIFT_WIDGET_ENSURE) {{
+                window.__DRIFT_WIDGET_ENSURE = true;
+                let tries = 0;
+                const tick = () => {{
+                    tries++;
+                    try {{
+                        if (window.top !== window) return;
+                        const host = window.__DRIFT_WIDGET_HOST || document.getElementById('drift-widget-host');
+                        if (host && document.body && host.parentNode !== document.body) document.body.appendChild(host);
+                        const liveHost = document.getElementById('drift-widget-host');
+                        const ready = liveHost && liveHost.shadowRoot && liveHost.shadowRoot.querySelector('.drift-widget-container');
+                        if (!ready) {{
+                            try {{ installWidget(); }} catch (_) {{}}
+                        }}
+                    }} catch (_) {{}}
+                    if (tries < 80) setTimeout(tick, 500);
+                }};
+                setTimeout(tick, 500);
+            }}
             // --- 通知弹窗逻辑结束 ---
         }})();
         "#);
