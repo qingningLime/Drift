@@ -654,6 +654,58 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 }} catch (_) {{}}
                 return Promise.resolve();
             }};
+
+            if (!window.__DRIFT_SCROLL_GUARD) {{
+                window.__DRIFT_SCROLL_GUARD = true;
+                const guardWheel = (e) => {{
+                    try {{
+                        if (e && e.__DRIFT_GUARDED) return;
+                        const path = e.composedPath ? e.composedPath() : [];
+                        let inWidget = false;
+                        for (const n of path) {{
+                            if (n && n.id === 'drift-widget-host') {{
+                                inWidget = true;
+                                break;
+                            }}
+                        }}
+                        if (!inWidget) return;
+                        if (!window.__DRIFT_CHAT_OPEN) return;
+
+                        if (!e.cancelable) return;
+
+                        let targetInput = null;
+                        let targetMessages = null;
+                        for (const n of path) {{
+                            if (!n || !n.classList) continue;
+                            if (!targetInput && n.classList.contains('drift-chat-input')) targetInput = n;
+                            if (!targetMessages && n.classList.contains('drift-chat-messages')) targetMessages = n;
+                        }}
+
+                        const deltaY = e.deltaY || 0;
+                        const deltaX = e.deltaX || 0;
+
+                        const scrollElem = (el) => {{
+                            if (!el) return false;
+                            const beforeTop = el.scrollTop;
+                            const beforeLeft = el.scrollLeft;
+                            if (deltaY) el.scrollTop += deltaY;
+                            if (deltaX) el.scrollLeft += deltaX;
+                            return el.scrollTop !== beforeTop || el.scrollLeft !== beforeLeft;
+                        }};
+
+                        const scroller = targetMessages || window.__DRIFT_SCROLL_CONTAINER;
+                        const didScrollInput = targetInput && targetInput.scrollHeight > targetInput.clientHeight && scrollElem(targetInput);
+                        const didScrollMessages = !didScrollInput && scrollElem(scroller);
+
+                        if (didScrollInput || didScrollMessages) {{
+                            try {{ e.__DRIFT_GUARDED = true; }} catch (_) {{}}
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                        }}
+                    }} catch (_) {{}}
+                }};
+                window.addEventListener('wheel', guardWheel, {{ capture: true, passive: false }});
+            }}
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{
@@ -884,6 +936,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         flex-direction: column;
                         gap: 16px;
                         scroll-behavior: smooth;
+                        overscroll-behavior: contain;
                     }}
                     /* Custom Scrollbar for Messages */
                     .drift-chat-messages::-webkit-scrollbar {{
@@ -989,7 +1042,9 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         width: 100%;
                         display: flex;
                         align-items: flex-end;
-                        background: rgba(255, 255, 255, 0.6);
+                        background: rgba(255, 255, 255, 0.55);
+                        backdrop-filter: blur(18px) saturate(180%);
+                        -webkit-backdrop-filter: blur(18px) saturate(180%);
                         border-radius: 24px;
                         border: 1px solid rgba(255, 255, 255, 0.6);
                         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
@@ -997,9 +1052,8 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     }}
                     .drift-input-wrapper:focus-within {{
                         background: rgba(255, 255, 255, 0.9);
-                        box-shadow: 0 8px 24px rgba(0, 122, 255, 0.15);
-                        border-color: rgba(0, 122, 255, 0.3);
-                        transform: translateY(-1px);
+                        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+                        border-color: rgba(0, 0, 0, 0.08);
                     }}
                     .drift-chat-input {{
                         width: 100%;
@@ -1012,10 +1066,12 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         line-height: 1.5;
                         resize: none;
                         min-height: 48px;
+                        height: 48px;
                         max-height: 180px;
+                        overflow-y: hidden;
                         scrollbar-width: none;
                         color: #333;
-                        transition: height 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+                        transition: height 0.15s cubic-bezier(0.16, 1, 0.3, 1);
                     }}
                     .drift-chat-input::-webkit-scrollbar {{
                         display: none;
@@ -1193,6 +1249,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const sendBtn = chatInterface.querySelector('.drift-send-btn');
                 const suggestionTrack = chatInterface.querySelector('.drift-suggestion-track');
                 const suggestionItems = chatInterface.querySelectorAll('.drift-suggestion-item');
+                window.__DRIFT_SCROLL_CONTAINER = messagesContainer;
 
                 // Mouse Tracking
                 const updateMousePosition = (e) => {{
@@ -1263,6 +1320,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
 
                 // 打开聊天
                 const openChat = () => {{
+                    window.__DRIFT_CHAT_OPEN = true;
                     notification.style.transform = 'translateX(120%)';
                     notification.style.opacity = '0';
                     
@@ -1291,6 +1349,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
 
                 // 关闭聊天
                 closeBtn.addEventListener('click', () => {{
+                    window.__DRIFT_CHAT_OPEN = false;
                     chatInterface.style.transform = 'translateX(120%)';
                     chatInterface.style.opacity = '0';
                     
@@ -1327,7 +1386,8 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                                         .replace(/'/g, "&#039;");
                     appendMessage('user', escapedText);
                     input.value = '';
-                    input.style.height = '48px'; // Reset height
+                    input.style.height = '48px';
+                    input.style.overflowY = 'hidden';
                     
                     // 准备 AI 回复容器 (Thinking Animation)
                     currentAssistantMessage = appendMessage('assistant', `
@@ -1342,7 +1402,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     const pageContext = document.body.innerText.substring(0, 10000);
 
                     // 调用后端
-                    window.__TAURI__.core.invoke('send_webview_chat_message', {{
+                    invoke('send_webview_chat_message', {{
                         message: text,
                         context: pageContext
                     }});
@@ -1351,16 +1411,29 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 // Auto-expand textarea
                 const inputWrapper = chatInterface.querySelector('.drift-input-wrapper');
                 
+                const MIN_INPUT_HEIGHT = 48;
+                const MAX_INPUT_HEIGHT = 160;
+                let resizeRaf = 0;
+                const resizeInput = () => {{
+                    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+                    resizeRaf = requestAnimationFrame(() => {{
+                        input.style.height = 'auto';
+                        const next = Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, input.scrollHeight));
+                        input.style.height = `${{next}}px`;
+                        input.style.overflowY = next >= MAX_INPUT_HEIGHT ? 'auto' : 'hidden';
+                    }});
+                }};
+
                 input.addEventListener('input', function() {{
-                    this.style.height = 'auto';
-                    this.style.height = (this.scrollHeight) + 'px';
-                    if (this.value === '') {{
-                        this.style.height = '48px';
+                    resizeInput();
+                    if (this.value.trim() === '') {{
                         inputWrapper.classList.remove('has-text');
                     }} else {{
                         inputWrapper.classList.add('has-text');
                     }}
                 }});
+                input.addEventListener('focus', resizeInput);
+                resizeInput();
 
                 input.addEventListener('keydown', (e) => {{
                     if (e.key === 'Enter' && !e.shiftKey) {{
