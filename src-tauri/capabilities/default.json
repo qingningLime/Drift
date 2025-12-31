@@ -14,7 +14,7 @@
       "identifier": "webview-monitor",
       "description": "Capability for external webview windows",
       "windows": ["webview-*"],
-      "permissions": ["core:default"],
+      "permissions": ["core:default", "opener:default"],
       "local": false,
       "remote": {
         "urls": ["http://*/*", "https://*/*"]

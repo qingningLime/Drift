@@ -644,11 +644,21 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             {cookie_inject_script}
             if (window.__DRIFT_MONITOR_INSTALLED) return;
             window.__DRIFT_MONITOR_INSTALLED = true;
+
+            const invoke = (cmd, payload) => {{
+                try {{
+                    const core = window.__TAURI__ && window.__TAURI__.core;
+                    if (core && typeof core.invoke === 'function') {{
+                        return core.invoke(cmd, payload);
+                    }}
+                }} catch (_) {{}}
+                return Promise.resolve();
+            }};
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{
                 // 在阻止默认行为前记录信息
-                window.__TAURI__.core.invoke('log_user_action', {{
+                invoke('log_user_action', {{
                     source: '{webview_label}',
                     action: 'window_open',
                     details: {{
@@ -660,7 +670,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 
                 console.log("拦截到window.open调用:", url, target);
                 // 通过Tauri IPC通知后端，并传递当前页面URL作为base_url
-                window.__TAURI__.core.invoke('handle_new_window', {{ 
+                invoke('handle_new_window', {{ 
                     url: url ? url.toString() : "",
                     baseUrl: window.location.href 
                 }});
@@ -672,7 +682,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 const link = e.target.closest('a[href]');
                 if (link) {{
                     // 在preventDefault之前记录链接信息
-                    window.__TAURI__.core.invoke('log_user_action', {{
+                    invoke('log_user_action', {{
                         source: '{webview_label}',
                         action: 'webview_link_click',
                         details: {{
@@ -686,7 +696,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     if (link.target === '_blank') {{
                         e.preventDefault();
                         console.log("拦截到新窗口链接点击:", link.href);
-                        window.__TAURI__.core.invoke('handle_new_window', {{ 
+                        invoke('handle_new_window', {{ 
                             url: link.href,
                             baseUrl: window.location.href 
                         }});
@@ -696,7 +706,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             
             // 监控所有点击事件并报告给主应用
             document.addEventListener('click', function(e) {{
-                window.__TAURI__.core.invoke('log_user_action', {{
+                invoke('log_user_action', {{
                     source: '{webview_label}',
                     action: 'webview_click',
                     details: {{
@@ -711,7 +721,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             
             // 监控表单提交
             document.addEventListener('submit', function(e) {{
-                window.__TAURI__.core.invoke('log_user_action', {{
+                invoke('log_user_action', {{
                     source: '{webview_label}',
                     action: 'webview_form_submit',
                     details: {{
@@ -728,7 +738,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                     const params = new URLSearchParams(formData).toString();
                     const action = e.target.action || window.location.href;
                     const url = action + (params ? (action.includes('?') ? '&' : '?') + params : '');
-                    window.__TAURI__.core.invoke('handle_new_window', {{ 
+                    invoke('handle_new_window', {{ 
                         url: url,
                         baseUrl: window.location.href 
                     }});
@@ -738,16 +748,30 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
             console.log("监控脚本注入成功");
 
             // --- 通知弹窗逻辑开始 ---
-            (function() {{
-                // 避免重复注入
-                if (document.getElementById('drift-widget-host')) return;
+            const installWidget = () => {{
+                if (!document.body) {{
+                    document.addEventListener('DOMContentLoaded', installWidget, {{ once: true }});
+                    return;
+                }}
+                if (window.top !== window) return;
 
-                // 创建 Shadow DOM Host
-                const host = document.createElement('div');
-                host.id = 'drift-widget-host';
-                // 确保 Host 位于最顶层但默认不阻挡点击
-                host.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;';
-                document.body.appendChild(host);
+                const allHosts = document.querySelectorAll('#drift-widget-host');
+                if (allHosts.length > 1) {{
+                    for (let i = 1; i < allHosts.length; i++) {{
+                        allHosts[i].remove();
+                    }}
+                }}
+
+                let host = window.__DRIFT_WIDGET_HOST || document.getElementById('drift-widget-host');
+                if (host && host.id !== 'drift-widget-host') host = null;
+                if (!host) {{
+                    host = document.createElement('div');
+                    host.id = 'drift-widget-host';
+                    host.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;';
+                }}
+                window.__DRIFT_WIDGET_HOST = host;
+                if (host.parentNode !== document.body) document.body.appendChild(host);
+                if (host.shadowRoot) return;
 
                 // 创建 Shadow Root
                 const shadow = host.attachShadow({{ mode: 'open' }});
@@ -1368,14 +1392,20 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 }});
                 
                 // MutationObserver to ensure host stays
-                const observer = new MutationObserver(() => {{
-                    if (!document.getElementById('drift-widget-host')) {{
-                        if (document.body) document.body.appendChild(host);
-                    }}
-                }});
-                observer.observe(document.documentElement, {{ childList: true, subtree: true }});
+                if (!window.__DRIFT_WIDGET_OBSERVER) {{
+                    window.__DRIFT_WIDGET_OBSERVER = new MutationObserver(() => {{
+                        try {{
+                            const h = window.__DRIFT_WIDGET_HOST;
+                            if (!h) return;
+                            const exists = document.getElementById('drift-widget-host');
+                            if (!exists && document.body) document.body.appendChild(h);
+                        }} catch (_) {{}}
+                    }});
+                    window.__DRIFT_WIDGET_OBSERVER.observe(document.documentElement, {{ childList: true, subtree: true }});
+                }}
 
-            }})();
+            }};
+            installWidget();
             // --- 通知弹窗逻辑结束 ---
         }})();
         "#);
@@ -1384,6 +1414,7 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
         .title(format!("Browser - {}", url))
         .inner_size(1024.0, 768.0)
         .center()
+        .initialization_script(&js_script)
         .on_page_load({
             let js_script = js_script.clone();
             move |window, payload| {
