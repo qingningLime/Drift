@@ -8,7 +8,7 @@ use std::sync::Arc;
 use reqwest::Client;
 use scraper::{Html, Selector};
 use url::Url;
-use tauri::{WebviewWindowBuilder, WebviewUrl, Emitter, Window};
+use tauri::{webview::PageLoadEvent, Emitter, WebviewUrl, WebviewWindowBuilder, Window};
 use tauri::Manager;
 use std::time::SystemTime;
 use std::io::Write;
@@ -140,7 +140,13 @@ fn load_cookie_imports_internal(app_handle: &tauri::AppHandle) -> Vec<CookieImpo
     serde_json::from_str::<Vec<CookieImport>>(&text).unwrap_or_default()
 }
 
-fn cookie_for_url(app_handle: &tauri::AppHandle, url: &Url) -> Option<String> {
+#[derive(Clone)]
+struct CookieMatch {
+    domain: String,
+    cookie: String,
+}
+
+fn cookie_for_url(app_handle: &tauri::AppHandle, url: &Url) -> Option<CookieMatch> {
     let host = url.host_str()?.to_lowercase();
     let imports = load_cookie_imports_internal(app_handle);
     for entry in imports {
@@ -151,7 +157,7 @@ fn cookie_for_url(app_handle: &tauri::AppHandle, url: &Url) -> Option<String> {
         if host == domain || host.ends_with(&format!(".{}", domain)) {
             let cookie = entry.cookie.trim().to_string();
             if !cookie.is_empty() {
-                return Some(cookie);
+                return Some(CookieMatch { domain, cookie });
             }
         }
     }
@@ -594,33 +600,18 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
     // 解析URL以确保它是有效的
     let parsed_url = url::Url::parse(&url).map_err(|e| e.to_string())?;
     let cookie_header = cookie_for_url(&app_handle, &parsed_url);
-    
-    // 创建WebView窗口
-    let webview = WebviewWindowBuilder::new(
-        &app_handle,
-        label.clone(),
-        WebviewUrl::External(parsed_url)
-    )
-    .title(format!("Browser - {}", url))
-    .inner_size(1024.0, 768.0)
-    .center()
-    .build()
-    .map_err(|e| e.to_string())?;
-    
-    let webview_label = webview.label().to_string();
-    
-    // 异步注入JavaScript代码来监控页面行为
-    tauri::async_runtime::spawn(async move {
-        // 等待页面加载完成
-        tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
 
-        let cookie_inject_script = if let Some(cookie) = cookie_header {
-            let cookie_json = serde_json::to_string(&cookie).unwrap_or_else(|_| "\"\"".to_string());
+    let webview_label = label.clone();
+
+        let cookie_inject_script = if let Some(cookie_match) = cookie_header {
+            let cookie_json = serde_json::to_string(&cookie_match.cookie).unwrap_or_else(|_| "\"\"".to_string());
+            let domain_json = serde_json::to_string(&cookie_match.domain).unwrap_or_else(|_| "\"\"".to_string());
             format!(
                 r#"
             try {{
-                if (!window.__DRIFT_COOKIES_APPLIED) {{
-                    const raw = {cookie_json};
+                const raw = {cookie_json};
+                const key = '__DRIFT_COOKIES_APPLIED__:' + {domain_json} + ':' + location.origin;
+                if (raw && localStorage.getItem(key) !== raw) {{
                     const parts = raw.split(';').map(s => s.trim()).filter(Boolean);
                     for (const part of parts) {{
                         const eq = part.indexOf('=');
@@ -630,10 +621,11 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                         if (!name) continue;
                         document.cookie = `${{name}}=${{value}}; path=/`;
                     }}
-                    window.__DRIFT_COOKIES_APPLIED = true;
+                    localStorage.setItem(key, raw);
                     setTimeout(() => {{
                         try {{ location.reload(); }} catch (_) {{}}
                     }}, 0);
+                    return;
                 }}
             }} catch (_) {{}}
             "#
@@ -643,11 +635,15 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
         };
         
         // 注入JavaScript代码来监听页面行为 - 核心实现
-        const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128.png");
-        let icon_b64 = BASE64_STANDARD.encode(ICON_BYTES);
+        let icon_b64 = {
+            const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128.png");
+            BASE64_STANDARD.encode(ICON_BYTES)
+        };
         let js_script = format!(r#"
         (function() {{
             {cookie_inject_script}
+            if (window.__DRIFT_MONITOR_INSTALLED) return;
+            window.__DRIFT_MONITOR_INSTALLED = true;
             // 重写window.open方法
             const originalOpen = window.open;
             window.open = function(url, target, features) {{
@@ -1374,21 +1370,33 @@ pub async fn create_webview(app_handle: tauri::AppHandle, url: String) -> Result
                 // MutationObserver to ensure host stays
                 const observer = new MutationObserver(() => {{
                     if (!document.getElementById('drift-widget-host')) {{
-                        document.body.appendChild(host);
+                        if (document.body) document.body.appendChild(host);
                     }}
                 }});
-                observer.observe(document.body, {{ childList: true }});
+                observer.observe(document.documentElement, {{ childList: true, subtree: true }});
 
             }})();
             // --- 通知弹窗逻辑结束 ---
         }})();
         "#);
-        
-        if let Err(e) = webview.eval(js_script) {
-            eprintln!("Webview {} 脚本注入失败: {}", webview.label(), e);
-        }
-    });
-    
+
+    let _webview = WebviewWindowBuilder::new(&app_handle, label.clone(), WebviewUrl::External(parsed_url))
+        .title(format!("Browser - {}", url))
+        .inner_size(1024.0, 768.0)
+        .center()
+        .on_page_load({
+            let js_script = js_script.clone();
+            move |window, payload| {
+                if matches!(payload.event(), PageLoadEvent::Finished) {
+                    if let Err(e) = window.eval(&js_script) {
+                        eprintln!("Webview {} 脚本注入失败: {}", window.label(), e);
+                    }
+                }
+            }
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+
     Ok(label)
 }
 
