@@ -1,0 +1,174 @@
+name: PR Build
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
+
+jobs:
+  check-changes:
+    permissions:
+      contents: read
+    runs-on: ubuntu-22.04
+    outputs:
+      should-build: ${{ steps.check.outputs.should-build }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for code changes
+        id: check
+        run: |
+          # Check if there are any code changes
+          if git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -qE '\.(ts|tsx|js|jsx|rs|json|toml|yml|yaml)$'; then
+            echo "should-build=true" >> $GITHUB_OUTPUT
+            echo "Code changes detected, will build"
+          else
+            echo "should-build=false" >> $GITHUB_OUTPUT
+            echo "No code changes detected, skipping build"
+          fi
+
+  build:
+    permissions:
+      contents: read
+    needs: check-changes
+    if: needs.check-changes.outputs.should-build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'macos-latest'
+            args: '--target aarch64-apple-darwin'
+            target: 'aarch64'
+            target_dir: 'aarch64-apple-darwin'
+            os_name: 'macos'
+          - platform: 'macos-latest'
+            args: '--target x86_64-apple-darwin'
+            target: 'x86_64'
+            target_dir: 'x86_64-apple-darwin'
+            os_name: 'macos'
+          - platform: 'ubuntu-22.04'
+            args: ''
+            target: 'x86_64'
+            target_dir: ''
+            os_name: 'linux'
+          - platform: 'windows-latest'
+            args: ''
+            target: 'x86_64'
+            target_dir: ''
+            os_name: 'windows'
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu only)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build the app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: ${{ matrix.args }}
+
+      - name: Rename artifacts
+        shell: bash
+        run: |
+          BUILD_DATE=$(date +%Y%m%d)
+          COMMIT_SHA=$(git rev-parse --short HEAD)
+          PR_NUMBER=${{ github.event.pull_request.number }}
+          
+          if [[ -n "${{ matrix.target_dir }}" ]]; then
+            BUNDLE_DIR="src-tauri/target/${{ matrix.target_dir }}/release/bundle"
+          else
+            BUNDLE_DIR="src-tauri/target/release/bundle"
+          fi
+          
+          echo "Renaming artifacts in: $BUNDLE_DIR"
+          
+          if [[ ! -d "$BUNDLE_DIR" ]]; then
+            echo "Warning: Bundle directory not found: $BUNDLE_DIR"
+            echo "This may be expected if the build produced no bundled artifacts."
+            exit 0
+          fi
+          
+          cd "$BUNDLE_DIR"
+          
+          # Function to rename files safely
+          rename_files() {
+            local pattern=$1
+            local os=$2
+            local arch=$3
+            
+            find . -name "$pattern" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+              if [[ -e "$file" ]]; then
+                dir=$(dirname "$file")
+                base=$(basename "$file")
+                
+                # Handle extensions properly for different file types
+                if [[ "$base" == *.app ]]; then
+                  # .app is a directory bundle on macOS, keep it as part of the name
+                  newname="Drift.pr$PR_NUMBER.$BUILD_DATE.$COMMIT_SHA.$os.$arch.app"
+                elif [[ "$base" == *"setup"* ]]; then
+                  ext="${base##*.}"
+                  newname="Drift.pr$PR_NUMBER.$BUILD_DATE.$COMMIT_SHA.$os.$arch-setup.$ext"
+                else
+                  ext="${base##*.}"
+                  newname="Drift.pr$PR_NUMBER.$BUILD_DATE.$COMMIT_SHA.$os.$arch.$ext"
+                fi
+                
+                if [[ "$file" != "$dir/$newname" ]]; then
+                  mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                fi
+              fi
+            done
+          }
+          
+          # Rename based on platform
+          case "${{ matrix.os_name }}" in
+            linux)
+              rename_files "*.deb" "linux" "${{ matrix.target }}"
+              rename_files "*.rpm" "linux" "${{ matrix.target }}"
+              rename_files "*.AppImage" "linux" "${{ matrix.target }}"
+              ;;
+            macos)
+              rename_files "*.dmg" "macos" "${{ matrix.target }}"
+              rename_files "*.app" "macos" "${{ matrix.target }}"
+              ;;
+            windows)
+              rename_files "*.msi" "windows" "${{ matrix.target }}"
+              rename_files "*.exe" "windows" "${{ matrix.target }}"
+              ;;
+          esac
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-pr-${{ github.event.pull_request.number }}-${{ matrix.platform }}-${{ matrix.target }}
+          path: ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*' }}
+          if-no-files-found: warn
+          retention-days: 7
