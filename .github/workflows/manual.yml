@@ -1,0 +1,267 @@
+name: Manual Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., v0.1.0) - required for releases'
+        required: true
+        type: string
+      platforms:
+        description: 'Platforms to build (comma-separated: macos,linux,windows or leave empty for all)'
+        required: false
+        type: string
+      create-release:
+        description: 'Create GitHub release'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'macos-latest'
+            args: '--target aarch64-apple-darwin'
+            target: 'aarch64'
+            target_dir: 'aarch64-apple-darwin'
+            os_name: 'macos'
+          - platform: 'macos-latest'
+            args: '--target x86_64-apple-darwin'
+            target: 'x86_64'
+            target_dir: 'x86_64-apple-darwin'
+            os_name: 'macos'
+          - platform: 'ubuntu-22.04'
+            args: ''
+            target: 'x86_64'
+            target_dir: ''
+            os_name: 'linux'
+          - platform: 'windows-latest'
+            args: ''
+            target: 'x86_64'
+            target_dir: ''
+            os_name: 'windows'
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu only)
+        if: ${{ (contains(inputs.platforms, matrix.os_name) || inputs.platforms == '') && matrix.platform == 'ubuntu-22.04' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Node.js
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Install frontend dependencies
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        run: npm ci
+
+      - name: Build the app
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: ${{ matrix.args }}
+
+      - name: Rename artifacts
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        shell: bash
+        run: |
+          # Strip 'v' prefix from version if present
+          VERSION="${{ inputs.version }}"
+          VERSION="${VERSION#v}"
+          
+          if [[ -n "${{ matrix.target_dir }}" ]]; then
+            BUNDLE_DIR="src-tauri/target/${{ matrix.target_dir }}/release/bundle"
+          else
+            BUNDLE_DIR="src-tauri/target/release/bundle"
+          fi
+          
+          echo "Renaming artifacts in: $BUNDLE_DIR"
+          
+          if [[ ! -d "$BUNDLE_DIR" ]]; then
+            echo "Warning: Bundle directory not found: $BUNDLE_DIR"
+            echo "This may be expected if the build produced no bundled artifacts."
+            exit 0
+          fi
+          
+          cd "$BUNDLE_DIR"
+          
+          # Map architecture names
+          ARCH="${{ matrix.target }}"
+          OS="${{ matrix.os_name }}"
+          
+          # Architecture mapping based on OS
+          if [[ "$OS" == "linux" ]]; then
+            # Linux uses amd64 for x86_64
+            [[ "$ARCH" == "x86_64" ]] && ARCH="amd64"
+          elif [[ "$OS" == "macos" ]]; then
+            # macOS uses x64 for x86_64
+            [[ "$ARCH" == "x86_64" ]] && ARCH="x64"
+          elif [[ "$OS" == "windows" ]]; then
+            # Windows uses x64 for x86_64
+            [[ "$ARCH" == "x86_64" ]] && ARCH="x64"
+          fi
+          
+          # Rename based on platform
+          case "$OS" in
+            linux)
+              # Rename Linux packages
+              find . -name "*.deb" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  newname="drift-${VERSION}-linux-${ARCH}.deb"
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              
+              find . -name "*.rpm" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  newname="drift-${VERSION}-linux-${ARCH}.rpm"
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              
+              find . -name "*.AppImage" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  newname="drift-${VERSION}-linux-${ARCH}.AppImage"
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              ;;
+            macos)
+              # Rename macOS DMG files
+              find . -name "*.dmg" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  newname="drift-${VERSION}-macos-${ARCH}.dmg"
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              
+              # Handle .app.tar.gz files - they might exist or need to be created
+              app_tar_gz_files=$(find . -name "*.app.tar.gz" -print 2>/dev/null)
+              if [[ -n "$app_tar_gz_files" ]]; then
+                # .app.tar.gz files already exist, just rename them
+                find . -name "*.app.tar.gz" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                  if [[ -e "$file" ]]; then
+                    dir=$(dirname "$file")
+                    base=$(basename "$file")
+                    newname="drift-${VERSION}-macos-${ARCH}.app.tar.gz"
+                    if [[ "$file" != "$dir/$newname" ]]; then
+                      mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                    fi
+                  fi
+                done
+              else
+                # .app.tar.gz files don't exist, create them from .app bundles
+                find . -name "*.app" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                  if [[ -e "$file" ]]; then
+                    dir=$(dirname "$file")
+                    base=$(basename "$file")
+                    # Create tar.gz from .app bundle in a subshell to avoid directory issues
+                    (
+                      cd "$dir"
+                      tar -czf "drift-${VERSION}-macos-${ARCH}.app.tar.gz" "$base" && echo "Created: drift-${VERSION}-macos-${ARCH}.app.tar.gz"
+                    )
+                  fi
+                done
+              fi
+              ;;
+            windows)
+              # MSI files may have locale suffix - preserve it
+              find . -name "*.msi" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  # Extract locale suffix if present (e.g., _en-US, _de-DE, _EN-us, etc.)
+                  if [[ "$base" =~ (_[a-zA-Z]{2}-[a-zA-Z]{2})\.msi$ ]]; then
+                    locale_suffix="${BASH_REMATCH[1]}"
+                    newname="drift-${VERSION}-windows-${ARCH}${locale_suffix}.msi"
+                  else
+                    newname="drift-${VERSION}-windows-${ARCH}.msi"
+                  fi
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              
+              # EXE files - check if it's a setup executable
+              find . -name "*.exe" -print0 2>/dev/null | while IFS= read -r -d '' file; do
+                if [[ -e "$file" ]]; then
+                  dir=$(dirname "$file")
+                  base=$(basename "$file")
+                  # Convert to lowercase for case-insensitive matching
+                  base_lower="${base,,}"
+                  if [[ "$base_lower" == *"setup"* ]]; then
+                    newname="drift-${VERSION}-windows-${ARCH}-setup.exe"
+                  else
+                    newname="drift-${VERSION}-windows-${ARCH}.exe"
+                  fi
+                  if [[ "$file" != "$dir/$newname" ]]; then
+                    mv "$file" "$dir/$newname" && echo "Renamed: $base -> $newname"
+                  fi
+                fi
+              done
+              ;;
+          esac
+
+      - name: Upload artifacts
+        if: ${{ contains(inputs.platforms, matrix.os_name) || inputs.platforms == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-${{ inputs.version != '' && inputs.version || 'manual' }}-${{ matrix.platform }}-${{ matrix.target }}
+          path: ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*' }}
+          if-no-files-found: warn
+
+      - name: Upload to release
+        if: ${{ inputs.create-release == true && (contains(inputs.platforms, matrix.os_name) || inputs.platforms == '') }}
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ inputs.version }}
+          name: Drift ${{ inputs.version }}
+          body: 'See the CHANGELOG for details.'
+          draft: false
+          prerelease: false
+          files: |
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.deb', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.deb' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.rpm', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.rpm' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.AppImage', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.AppImage' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.dmg', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.dmg' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.app.tar.gz', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.app.tar.gz' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.msi', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.msi' }}
+            ${{ matrix.target_dir != '' && format('src-tauri/target/{0}/release/bundle/**/*.exe', matrix.target_dir) || 'src-tauri/target/release/bundle/**/*.exe' }}
+
